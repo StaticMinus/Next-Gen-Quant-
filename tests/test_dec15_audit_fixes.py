@@ -303,3 +303,107 @@ def test_discount_zone_wording_alone_does_not_hide_a_real_signal():
     sig = MultiChannelSignalParser.parse_message(
         "XAUUSD BUY 4179.76  SL:  4169.76 TP:  4199.76 (buying from the discount zone)", "ssfgold")
     assert sig is not None and sig["is_valid"] is True
+
+
+# ---------------------------------------------------------------- 7. Instruments the copier cannot size
+SILVER_POST = (  # Real post prosignalsfxx/11626; the advert footer names "Xauusd".
+    "#SILVER \nFREE SIGNAL|SHORT🔥\n\n✅SILVER is rejecting a bearish order block in premium.\n———————————\n"
+    "⭐️Entry: 46.22&#036;\n⭐️Stop Loss: 46.85&#036;\n⭐️Take Profit: 45.30&#036;\n⭐️Time Frame: 4H\n———————————\n"
+    "SHORT🔥\n❗️WINNING VIP SIGNALS ❗️\n📈Grow your account with high quality Forex and Xauusd signals&#33; \n"
+)
+
+
+def test_silver_signal_is_never_traded_as_gold():
+    sig = MultiChannelSignalParser.parse_message(SILVER_POST, "prosignalsfxx")
+    assert sig is None or sig.get("symbol") != "XAUUSD"
+
+
+def test_instrument_named_in_the_hashtag_wins_over_one_in_the_advert_footer():
+    text = "#GBPCHF\nWILL GROW|LONG🚀\nEntry: 1.1125\nStop Loss: 1.1090\nTake Profit: 1.1180\n" \
+           "📈Grow your account with high quality Forex and Xauusd signals"
+    sig = MultiChannelSignalParser.parse_message(text, "prosignalsfxx")
+    assert sig is not None and sig["symbol"] == "GBPCHF"
+
+
+def test_order_for_an_instrument_without_a_known_lot_size_is_refused():
+    # Anything not recognised used to be sized as forex (100,000 units per lot): 0.10 lot of oil
+    # would have been 10,000 barrels on a $6,000 account.
+    c = CTraderMCPClient(token="test", url="http://localhost")
+    c._symbols_cache = {"USOIL": 41, "XAGUSD": 42}
+    c.call_tool = MagicMock(return_value={})
+    for sym in ("USOIL", "XAGUSD"):
+        try:
+            c.place_market_order(sym, "SELL", 0.10, stop_loss_price=80.0, bypass_concurrency_check=True)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"{sym} order was not refused")
+    c.call_tool.assert_not_called()
+
+
+def test_html_codes_in_a_post_are_decoded():
+    sig = MultiChannelSignalParser.parse_message("XAUUSD SELL&#32;4180\nSL&#58; 4190\nTP&#58; 4170", "ssfgold")
+    assert sig is not None and sig["is_valid"] is True
+    assert sig["entry_mid"] == 4180.0 and sig["sl"] == 4190.0
+
+
+# ---------------------------------------------------------------- 8. Missing stop loss
+def test_signal_without_a_stop_loss_gets_its_stop_from_price_action():
+    sig = MultiChannelSignalParser.parse_message("XAUUSD BUY 4180\nTP 4195\nTP 4210", "ssfgold")
+    assert sig["is_valid"] is True
+    assert sig["sl_source"] == "PRICE_ACTION_SL"
+
+
+# ---------------------------------------------------------------- 9. Edited posts
+def test_post_edited_into_a_signal_is_traded():
+    copier, _ = _copier_with_spot(4180.2, 4180.5)
+    copier.state["watermarks"] = {"ssfgold": "ssfgold/99"}
+    first = _post("ssfgold", 100, "XAUUSD BUY NOW", age_sec=60)
+    copier.fetch_channel_posts = _feed("ssfgold", first)
+    copier.poll_cycle()
+    copier.execute_signal.assert_not_called()
+
+    edited = dict(first, text="XAUUSD BUY 4180\nSL 4172\nTP 4190")
+    copier.fetch_channel_posts = _feed("ssfgold", edited)
+    copier._last_channel_poll.clear()
+    copier.poll_cycle()
+    copier.execute_signal.assert_called_once()
+
+
+def test_edit_to_an_already_traded_post_alerts_instead_of_trading_twice():
+    copier, _ = _copier_with_spot(4180.2, 4180.5, dry_run=False)
+    copier.send_telegram_alert = MagicMock()
+    copier.state["watermarks"] = {"ssfgold": "ssfgold/99"}
+    first = _post("ssfgold", 100, "XAUUSD BUY 4180\nSL 4172\nTP 4190", age_sec=60)
+    copier.fetch_channel_posts = _feed("ssfgold", first)
+    copier.poll_cycle()
+    assert copier.execute_signal.call_count == 1
+
+    copier.send_telegram_alert.reset_mock()
+    edited = dict(first, text="XAUUSD BUY 4180\nSL 4175\nTP 4195")
+    copier.fetch_channel_posts = _feed("ssfgold", edited)
+    copier._last_channel_poll.clear()
+    copier.poll_cycle()
+    assert copier.execute_signal.call_count == 1
+    assert any("edited" in str(c.args[0]).lower() for c in copier.send_telegram_alert.call_args_list)
+
+
+# ---------------------------------------------------------------- 10. Gap between cloud cycles
+def test_post_from_a_long_gap_between_cycles_is_still_taken():
+    copier, _ = _copier_with_spot(4180.2, 4180.5)
+    copier.state["watermarks"] = {"ssfgold": "ssfgold/99"}
+    copier.state["last_poll_ts"] = datetime.now(timezone.utc).timestamp() - 600  # previous cycle stopped 10 min ago
+    copier._init_startup_gap()
+    copier.fetch_channel_posts = _feed("ssfgold", _post("ssfgold", 100, "XAUUSD BUY 4180\nSL 4172\nTP 4190", age_sec=480))
+    copier.poll_cycle()
+    copier.execute_signal.assert_called_once()
+
+
+def test_gap_allowance_never_exceeds_fifteen_minutes():
+    copier, _ = _copier_with_spot(4180.2, 4180.5)
+    copier.state["watermarks"] = {"ssfgold": "ssfgold/99"}
+    copier.state["last_poll_ts"] = datetime.now(timezone.utc).timestamp() - 7200
+    copier._init_startup_gap()
+    copier.fetch_channel_posts = _feed("ssfgold", _post("ssfgold", 100, "XAUUSD BUY 4180\nSL 4172\nTP 4190", age_sec=1200))
+    copier.poll_cycle()
+    copier.execute_signal.assert_not_called()

@@ -807,8 +807,10 @@ def test_stop_loss_synthesis_truncated_eurcad():
     assert sig["symbol"] == "EURCAD"
     assert sig["side"] == "SELL"
     assert sig["entry_mid"] == 1.6044
-    # Default FX risk is 0.0035 (35 pips). SL synthesized at 1.6044 + 0.0035 = 1.6079
-    assert sig["sl"] == 1.6079
+    # Dec 15 audit: the missing stop is a placeholder above entry, marked so the price-action engine
+    # places the real one from chart structure at execution (it used to be passed on as the author's).
+    assert sig["sl"] > 1.6044
+    assert sig["sl_source"] == "PRICE_ACTION_SL"
     assert sig["is_valid"] is True
 
 

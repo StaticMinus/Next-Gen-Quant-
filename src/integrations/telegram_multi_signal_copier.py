@@ -14,6 +14,8 @@ Supported Assets:
 """
 
 import copy
+import hashlib
+import html
 import json
 import logging
 import os
@@ -57,6 +59,10 @@ FULL_LOSS_USD = float(os.getenv("FULL_LOSS_USD", "25"))                         
 # === Dec 15 audit: signal timing ===
 MAX_SIGNAL_AGE_SEC = float(os.getenv("MAX_SIGNAL_AGE_SEC", "300"))     # posts older than this are never traded
 PENDING_SIGNAL_TTL_MIN = float(os.getenv("PENDING_SIGNAL_TTL_MIN", "120"))  # how long a STOP/LIMIT signal waits for its price
+# An edit that turns a seen post into a signal is acted on only within this long of publishing.
+EDIT_WINDOW_SEC = float(os.getenv("EDIT_WINDOW_SEC", "900"))
+# Posts published while no cycle was running (between cloud runs) may be this old at most.
+GAP_AGE_CAP_SEC = float(os.getenv("GAP_AGE_CAP_SEC", "900"))
 
 CHANNELS_CONFIG = [
     # === PURE INTRADAY & SESSION SCALPING FLEET (Active, Consistent & Audited) ===
@@ -114,6 +120,40 @@ HEADERS = {
 
 class MultiChannelSignalParser:
     """Universal signal signature extractor across all target Telegram channels."""
+
+    # Instruments posted by the channels that the copier does not trade (no verified broker lot size).
+    UNTRADED_INSTRUMENTS = {"SILVER": "XAGUSD", "XAG": "XAGUSD", "XAGUSD": "XAGUSD", "NATGAS": "XNGUSD",
+                            "NGAS": "XNGUSD", "XNGUSD": "XNGUSD", "PLATINUM": "XPTUSD", "XPTUSD": "XPTUSD",
+                            "COPPER": "COPPER", "TESLA": "TSLA", "TSLA": "TSLA", "APPLE": "AAPL", "AAPL": "AAPL",
+                            "AMAZON": "AMZN", "NVIDIA": "NVDA", "NETFLIX": "NFLX", "MICROSOFT": "MSFT"}
+    TRADED_NON_FX = {"XAUUSD", "USOIL", "BTCUSD", "ETHUSD", "US30", "NAS100", "SPX500", "GER40", "UK100"}
+
+    @classmethod
+    def headline_instrument(cls, text: str) -> Optional[str]:
+        """
+        The instrument a post names up front: its first instrument hashtag, else an untraded instrument
+        named on its first line. Returns None when the post names none (the parsers decide alone).
+        """
+        fx = {"EUR", "GBP", "USD", "AUD", "NZD", "CAD", "CHF", "JPY"}
+        for tag in re.findall(r"#([A-Za-z][A-Za-z0-9]{2,11})\b", text or ""):
+            t = tag.upper()
+            if t in cls.UNTRADED_INSTRUMENTS:
+                return cls.UNTRADED_INSTRUMENTS[t]
+            sym = cls.normalize_symbol(t)
+            if sym in cls.TRADED_NON_FX or (len(sym) == 6 and sym[:3] in fx and sym[3:] in fx):
+                return sym
+        first_line = next((ln for ln in (text or "").splitlines() if ln.strip()), "").upper()
+        for word in re.findall(r"[A-Z]{3,9}", first_line):
+            if word in cls.UNTRADED_INSTRUMENTS:
+                return cls.UNTRADED_INSTRUMENTS[word]
+        return None
+
+    @classmethod
+    def decode_html(cls, raw: str) -> str:
+        """Decodes every HTML code in a scraped post (&nbsp;, &#33;, &#58;, ...) for all parsers alike."""
+        if not raw:
+            return raw
+        return html.unescape(raw.replace("&#092;", "/")).replace("\xa0", " ")
 
     @classmethod
     def clean_text(cls, raw: str) -> str:
@@ -496,6 +536,7 @@ class MultiChannelSignalParser:
 
     @classmethod
     def parse_message(cls, text: str, channel: str) -> Optional[Dict[str, Any]]:
+        text = cls.decode_html(text)
         if cls._is_unactionable_commentary(text):
             return None
 
@@ -513,6 +554,13 @@ class MultiChannelSignalParser:
                 logger.debug(f"Deterministic parser fallback exception: {e}")
 
         if not sig:
+            return None
+
+        # The instrument the post itself names (hashtag or first line) wins over one found further down,
+        # e.g. an advert footer: a #SILVER signal was traded as XAUUSD from "Forex and Xauusd signals".
+        headline = cls.headline_instrument(text)
+        if headline and headline != sig.get("symbol"):
+            logger.info(f"⏭️ [Instrument Mismatch] @{channel}: post names {headline}, parser found {sig.get('symbol')}. Skipped.")
             return None
 
         # Check if channel is known to use TP1 as entry anchor
@@ -813,8 +861,9 @@ class MultiChannelSignalParser:
                     elif tps and sl < entry and all(tp > entry for tp in tps):
                         side = "BUY"
                 else:
-                    sl_dist = cls.get_default_sl_distance(resolved_sym, entry, tps)
-                    sl = round(entry - sl_dist if side == "BUY" else entry + sl_dist, 5)
+                    # No author stop loss: left empty so validation hands it to the price-action engine
+                    # (a made-up stop here was passed on as the channel's own, Dec 15 audit).
+                    sl = None
                 return {
                     "channel": channel,
                     "symbol": resolved_sym,
@@ -854,8 +903,9 @@ class MultiChannelSignalParser:
                     raw_sl = float(m_sl_tag.group(1))
                     sl = cls.expand_shorthand_gold_price(resolved_sym, entry_mid, raw_sl, side, is_sl=True) or raw_sl
                 else:
-                    sl_dist = cls.get_default_sl_distance(resolved_sym, entry_mid, tps)
-                    sl = round(entry_mid - sl_dist if side == "BUY" else entry_mid + sl_dist, 5)
+                    # No author stop loss: left empty so validation hands it to the price-action engine
+                    # (a made-up stop here was passed on as the channel's own, Dec 15 audit).
+                    sl = None
                 return {
                     "channel": channel,
                     "symbol": resolved_sym,
@@ -896,8 +946,9 @@ class MultiChannelSignalParser:
                     raw_sl = float(m_sl_tag.group(1))
                     sl = cls.expand_shorthand_gold_price(resolved_sym, entry, raw_sl, side, is_sl=True) or raw_sl
                 else:
-                    sl_dist = cls.get_default_sl_distance(resolved_sym, entry, tps)
-                    sl = round(entry - sl_dist if side == "BUY" else entry + sl_dist, 5)
+                    # No author stop loss: left empty so validation hands it to the price-action engine
+                    # (a made-up stop here was passed on as the channel's own, Dec 15 audit).
+                    sl = None
                 return {
                     "channel": channel,
                     "symbol": resolved_sym,
@@ -944,8 +995,9 @@ class MultiChannelSignalParser:
                     raw_sl = float(m_sl_tag.group(1))
                     sl = cls.expand_shorthand_gold_price(resolved_sym, entry_mid, raw_sl, side, is_sl=True) or raw_sl
                 else:
-                    sl_dist = cls.get_default_sl_distance(resolved_sym, entry_mid, tps)
-                    sl = round(entry_mid - sl_dist if side == "BUY" else entry_mid + sl_dist, 5)
+                    # No author stop loss: left empty so validation hands it to the price-action engine
+                    # (a made-up stop here was passed on as the channel's own, Dec 15 audit).
+                    sl = None
                 return {
                     "channel": channel,
                     "symbol": resolved_sym,
@@ -988,8 +1040,9 @@ class MultiChannelSignalParser:
                     raw_sl = float(m_sl_tag.group(1))
                     sl = cls.expand_shorthand_gold_price(resolved_sym, entry, raw_sl, side, is_sl=True) or raw_sl
                 else:
-                    sl_dist = cls.get_default_sl_distance(resolved_sym, entry, tps)
-                    sl = round(entry - sl_dist if side == "BUY" else entry + sl_dist, 5)
+                    # No author stop loss: left empty so validation hands it to the price-action engine
+                    # (a made-up stop here was passed on as the channel's own, Dec 15 audit).
+                    sl = None
                 return {
                     "channel": channel,
                     "symbol": resolved_sym,
@@ -1029,8 +1082,9 @@ class MultiChannelSignalParser:
                     raw_sl = float(m_sl_tag.group(1))
                     sl = cls.expand_shorthand_gold_price(resolved_sym, entry, raw_sl, side, is_sl=True) or raw_sl
                 else:
-                    sl_dist = cls.get_default_sl_distance(resolved_sym, entry, tps)
-                    sl = round(entry - sl_dist if side == "BUY" else entry + sl_dist, 5)
+                    # No author stop loss: left empty so validation hands it to the price-action engine
+                    # (a made-up stop here was passed on as the channel's own, Dec 15 audit).
+                    sl = None
                 return {
                     "channel": channel,
                     "symbol": resolved_sym,
@@ -1068,8 +1122,9 @@ class MultiChannelSignalParser:
                     raw_sl = float(m_sl_tag.group(1))
                     sl = cls.expand_shorthand_gold_price(resolved_sym, entry, raw_sl, side, is_sl=True) or raw_sl
                 else:
-                    sl_dist = cls.get_default_sl_distance(resolved_sym, entry, tps)
-                    sl = round(entry - sl_dist if side == "BUY" else entry + sl_dist, 5)
+                    # No author stop loss: left empty so validation hands it to the price-action engine
+                    # (a made-up stop here was passed on as the channel's own, Dec 15 audit).
+                    sl = None
                 return {
                     "channel": channel,
                     "symbol": resolved_sym,
@@ -1093,8 +1148,8 @@ class MultiChannelSignalParser:
                 if m_sl_tag:
                     sl = float(m_sl_tag.group(1))
                 else:
-                    sl_dist = cls.get_default_sl_distance(resolved_sym, entry, tps)
-                    sl = round(entry - sl_dist if sh_side == "BUY" else entry + sl_dist, 5)
+                    # No author stop loss: left empty so validation hands it to the price-action engine.
+                    sl = None
                 return {
                     "channel": channel,
                     "symbol": resolved_sym,
@@ -1189,7 +1244,81 @@ class TelegramMultiSignalCopier:
                         logger.warning(f"Could not set watermark for {ch_id}: {e}")
             with ThreadPoolExecutor(max_workers=10) as executor:
                 list(executor.map(init_wm, CHANNELS_CONFIG))
+        self._init_startup_gap()
         self.save_state()
+
+    def _init_startup_gap(self):
+        """
+        Measures how long no copier was polling (the hand-over between cloud cycles). Posts published in
+        that gap may be older than MAX_SIGNAL_AGE_SEC when first read, so they get the gap plus the normal
+        limit, capped at GAP_AGE_CAP_SEC. The anti-chase and SL checks still block entries price has left.
+        """
+        self._run_started_ts = time.time()
+        last = float(self.state.get("last_poll_ts") or 0.0)
+        if last > 0:
+            gap = max(0.0, self._run_started_ts - last)
+            self._gap_age_limit = min(GAP_AGE_CAP_SEC, max(MAX_SIGNAL_AGE_SEC, gap + MAX_SIGNAL_AGE_SEC))
+        else:
+            self._gap_age_limit = MAX_SIGNAL_AGE_SEC
+
+    def _age_limit_for(self, age: float) -> float:
+        """Posts older than this run were published during the gap and get the gap allowance."""
+        started = getattr(self, "_run_started_ts", None)
+        if started is not None and age > (time.time() - started):
+            return getattr(self, "_gap_age_limit", MAX_SIGNAL_AGE_SEC)
+        return MAX_SIGNAL_AGE_SEC
+
+    @staticmethod
+    def _text_hash(text: str) -> str:
+        return hashlib.sha1((text or "").encode("utf-8", errors="replace")).hexdigest()[:16]
+
+    def _remember_post(self, ch_id: str, post: Dict[str, Any], acted: bool):
+        recent = self.state.setdefault("recent_posts", {}).setdefault(ch_id, {})
+        entry = recent.get(str(post["post_id"]), {})
+        recent[str(post["post_id"])] = {
+            "h": self._text_hash(post.get("text", "")),
+            "seen": entry.get("seen", time.time()),
+            "acted": bool(acted or entry.get("acted")),
+        }
+        cutoff = time.time() - 3600
+        for pid in [k for k, v in recent.items() if v.get("seen", 0) < cutoff]:
+            del recent[pid]
+
+    def _handle_edited_posts(self, ch: Dict[str, Any], posts: List[Dict[str, Any]], new_ids: set):
+        """
+        Re-reads posts already seen whose text the channel has since changed. A post that only became a
+        signal after the edit (price or SL/TP added or corrected) is processed like a new one; an edit to a
+        post that was already acted on is reported, never traded a second time.
+        """
+        ch_id = ch["id"]
+        recent = self.state.get("recent_posts", {}).get(ch_id, {})
+        for p in posts:
+            pid = str(p["post_id"])
+            if pid in new_ids or pid not in recent:
+                continue
+            if recent[pid].get("h") == self._text_hash(p.get("text", "")):
+                continue
+            post_url = p.get("post_url") or f"https://t.me/{ch_id}/{pid.split('/')[-1]}"
+            if recent[pid].get("acted"):
+                logger.info(f"✏️ [Edited Post] {ch_id} (Post #{pid}) was edited after it was acted on. Not traded again.")
+                if not self.dry_run:
+                    self.send_telegram_alert(
+                        f"✏️ <b>Signal edited after entry</b> ({ch_id})\n"
+                        f"The channel edited a signal the copier already acted on. Check its new levels:\n"
+                        f"<code>{html.escape((p.get('text') or '')[:300])}</code>\n"
+                        f"🔗 <a href=\"{post_url}\">View in Telegram</a>"
+                    )
+                self._remember_post(ch_id, p, acted=True)
+                continue
+            acted = False
+            age = self._post_age_seconds(p)
+            sig = MultiChannelSignalParser.parse_message(p.get("text", ""), ch_id)
+            if sig and sig.get("is_valid") and (age is None or age <= EDIT_WINDOW_SEC):
+                logger.info(f"✏️ [Edited Post] {ch_id} (Post #{pid}) became a {sig['side']} {sig['symbol']} signal after an edit.")
+                sig["post_id"] = p["post_id"]
+                sig["post_url"] = post_url
+                acted = bool(self._process_signal(sig, ch, post_url))
+            self._remember_post(ch_id, p, acted=acted)
 
     @staticmethod
     def _is_fresh_cold_start_post(post: Dict[str, Any], max_age_sec: float = 180.0) -> bool:
@@ -2617,7 +2746,7 @@ class TelegramMultiSignalCopier:
         # STOP / LIMIT signals wait for their price instead of filling at market (Dec 15 audit).
         if sig.get("order_type") in ("STOP", "LIMIT") and not self._pending_trigger_reached(sig, curr_spot):
             self._park_pending_signal(sig, ch_id, post_url, curr_spot)
-            return
+            return True
 
         # Check if price is within acceptable distance from entry range (Directional Anti-Chase)
         e_min = sig["entry_min"]
@@ -2771,7 +2900,7 @@ class TelegramMultiSignalCopier:
                     rollover_executed = True
 
             if rollover_executed:
-                return
+                return True
 
             # If rollover was not eligible, block with Anti-Chase skip alert
             is_fx_sym = not any(k in symbol.upper() for k in ["XAU", "GOLD", "BTC", "ETH", "US30", "NAS100", "SPX", "OIL", "USOIL", "JPY"])
@@ -2786,7 +2915,7 @@ class TelegramMultiSignalCopier:
             return
 
         # Execute order
-        self.execute_signal(sig, curr_spot)
+        return bool(self.execute_signal(sig, curr_spot))
 
     def poll_cycle(self):
         """Executes a single polling and evaluation cycle across all configured channels."""
@@ -2811,6 +2940,7 @@ class TelegramMultiSignalCopier:
 
         watermarks = self.state.setdefault("watermarks", {})
         now_ts = time.time()
+        self.state["last_poll_ts"] = now_ts
 
         # 1. Tier-Weighted Interval Filtering (Speed & Bandwidth Efficiency)
         channels_to_poll = []
@@ -2871,11 +3001,14 @@ class TelegramMultiSignalCopier:
                 if not found_last and posts:
                     new_posts = posts[-3:]
 
+            self._handle_edited_posts(ch, posts, {str(p["post_id"]) for p in new_posts})
+
             for p in new_posts:
                 pid = p["post_id"]
                 pid_clean = str(pid).split("/")[-1]
                 post_url = p.get("post_url") or f"https://t.me/{ch_id}/{pid_clean}"
                 watermarks[ch_id] = pid
+                self._remember_post(ch_id, p, acted=False)
                 self.save_state()
 
                 sig = MultiChannelSignalParser.parse_message(p["text"], ch_id)
@@ -2899,14 +3032,16 @@ class TelegramMultiSignalCopier:
 
                 # Stale-post guard: a post seen late (runner restart, feed gap) is never traded.
                 age = self._post_age_seconds(p)
-                if age is not None and age > MAX_SIGNAL_AGE_SEC:
+                age_limit = self._age_limit_for(age) if age is not None else MAX_SIGNAL_AGE_SEC
+                if age is not None and age > age_limit:
                     logger.info(
                         f"⌛ [Stale Signal] {sig.get('side')} {sig.get('symbol')} from {ch_id} (Post #{pid}) is "
-                        f"{age / 60.0:.1f} min old (max {MAX_SIGNAL_AGE_SEC / 60.0:.1f} min). Skipped."
+                        f"{age / 60.0:.1f} min old (max {age_limit / 60.0:.1f} min). Skipped."
                     )
                     continue
 
-                self._process_signal(sig, ch, post_url)
+                if self._process_signal(sig, ch, post_url):
+                    self._remember_post(ch_id, p, acted=True)
 
         # Manage active trades (Breakeven locks)
         self.manage_active_breakeven()

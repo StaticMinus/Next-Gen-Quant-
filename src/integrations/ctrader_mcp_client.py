@@ -530,9 +530,12 @@ class CTraderMCPClient:
         elif "BTC" in sym_upper or "ETH" in sym_upper:
             # Crypto lotSize = 1
             raw_vol = int(round(volume_lots * 1 * 100))
-        else:
+        elif len(sym_upper) == 6 and sym_upper[:3] in self._CURRENCIES and sym_upper[3:] in self._CURRENCIES:
             # Forex lotSize = 100,000 (1 lot = 10,000,000 units in 1/100 format)
             raw_vol = int(round(volume_lots * 100000 * 100))
+        else:
+            # Oil, silver, stocks...: sizing them as forex sent 100,000 units per lot (Dec 15 audit).
+            raise ValueError(f"No verified lot size for {symbol}; order refused rather than sized as forex.")
 
         digits = self.get_symbol_digits(symbol)
 
