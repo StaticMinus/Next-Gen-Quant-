@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       symbols:
-        description: 'Comma-separated broker symbols, e.g. XAUUSD,EURUSD'
+        description: 'Comma-separated SYMBOL:PERIOD, e.g. XAUUSD:M_1,EURUSD:M_5 (one job each)'
         required: true
         default: 'XAUUSD'
       days:
@@ -18,9 +18,24 @@ permissions:
   contents: read
 
 jobs:
-  fetch_bars:
+  plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        run: |
+          echo "matrix=$(python3 -c "import json,sys; print(json.dumps([s.strip() for s in sys.argv[1].split(',') if s.strip()]))" '${{ inputs.symbols }}')" >> "$GITHUB_OUTPUT"
+
+  fetch_bars:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 4  # gentle on the broker API
+      matrix:
+        symbol: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
 
@@ -37,14 +52,15 @@ jobs:
 
       - name: Download broker price history
         env:
-          CTRADER_ACCESS_TOKEN: ${{ secrets.CTRADER_ACCESS_TOKEN }}
-          CTRADER_ACCOUNT_ID: ${{ secrets.CTRADER_ACCOUNT_ID }}
+          # Token of the disabled TradingAgents system, so research never throttles the live copiers.
+          CTRADER_ACCESS_TOKEN: ${{ secrets.CTRADER_TRADINGAGENTS_ACCESS_TOKEN }}
+          CTRADER_ACCOUNT_ID: ${{ secrets.CTRADER_TRADINGAGENTS_ACCOUNT_ID }}
           CTRADER_ENVIRONMENT: ${{ secrets.CTRADER_ENVIRONMENT || 'demo' }}
           CTRADER_MCP_URL: ${{ secrets.CTRADER_MCP_URL || 'https://mcp.ctrader.com/trading/mcp' }}
-        run: python research/fetch_broker_bars.py --symbols "${{ inputs.symbols }}" --days "${{ inputs.days }}" --out research_out
+        run: python research/fetch_broker_bars.py --symbols "${{ matrix.symbol }}" --days "${{ inputs.days }}" --out research_out
 
       - uses: actions/upload-artifact@v4
         with:
-          name: broker-bars
+          name: broker-bars-${{ strategy.job-index }}
           path: research_out/
           retention-days: 14

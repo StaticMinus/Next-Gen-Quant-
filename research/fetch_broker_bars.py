@@ -2,8 +2,8 @@
 Research only: downloads 1-minute bid bars from the cTrader broker for the given symbols and date range,
 plus the broker's symbol list, for the Telegram channel study. Places no orders and reads no account data.
 
-Usage: python research/fetch_broker_bars.py --symbols XAUUSD,EURUSD --days 90 --out research_out
-Bars are written as gzipped CSV (utc_minute,open,high,low,close) per symbol.
+Usage: python research/fetch_broker_bars.py --symbols XAUUSD:M_1,EURUSD:M_5 --days 90 --out research_out
+Bars are written as gzipped CSV (utc_minute,open,high,low,close) per symbol, named <SYMBOL>_<PERIOD>.csv.gz.
 """
 import argparse
 import csv
@@ -18,11 +18,17 @@ sys.path.insert(0, str(ROOT))
 from src.integrations.ctrader_mcp_client import CTraderMCPClient  # noqa: E402
 
 DIV = 100000.0
-CHUNK_MIN = 1440  # one day of 1-minute bars per request
+CHUNK_MIN = 100  # the broker returns at most ~100 bars per get_trendbars request
+# Signal names -> this broker's symbol names
+BROKER_NAME = {"US30": "US 30", "NAS100": "US TECH 100", "SPX500": "US 500", "UK100": "UK 100",
+               "GER40": "GERMANY 40", "USOIL": "XTIUSD", "UKOIL": "XBRUSD"}
 
 
-def fetch_chunk(client, sym_id, start_ms, end_ms):
-    raw = client.call_tool("get_trendbars", {"symbolId": sym_id, "period": "M_1",
+MINUTES = {"M_1": 1, "M_5": 5, "M_15": 15}
+
+
+def fetch_chunk(client, sym_id, start_ms, end_ms, period="M_1"):
+    raw = client.call_tool("get_trendbars", {"symbolId": sym_id, "period": period,
                                              "fromTimestamp": str(start_ms), "toTimestamp": str(end_ms)})
     data = client._parse_content_json(raw)
     if not isinstance(data, dict):
@@ -64,8 +70,11 @@ def main():
     end_ms = int(time.time() // 60 * 60 * 1000)
     start_ms = end_ms - int(args.days * 86400 * 1000)
     report = {}
-    for sym in [s.strip().upper() for s in args.symbols.split(",") if s.strip()]:
-        sym_id = s_map.get(sym)
+    for item in [s.strip().upper() for s in args.symbols.split(",") if s.strip()]:
+        sym, _, period = item.partition(":")
+        period = period if period in MINUTES else "M_1"
+        step = CHUNK_MIN * MINUTES[period]
+        sym_id = s_map.get(BROKER_NAME.get(sym, sym))
         if not sym_id:
             report[sym] = "not offered by broker"
             print(f"{sym}: not offered by broker", flush=True)
@@ -73,10 +82,10 @@ def main():
         rows = {}
         t, failures = start_ms, 0
         while t < end_ms:
-            t_end = min(end_ms, t + CHUNK_MIN * 60000)
+            t_end = min(end_ms, t + step * 60000)
             bars = None
             for attempt in range(4):
-                bars = fetch_chunk(client, sym_id, t, t_end)
+                bars = fetch_chunk(client, sym_id, t, t_end, period)
                 if bars is not None:
                     break
                 time.sleep(2 * (attempt + 1))
@@ -88,13 +97,13 @@ def main():
                     if r:
                         rows[r[0]] = r
             t = t_end
-            time.sleep(0.3)
-        with gzip.open(out / f"{sym}_M1.csv.gz", "wt", newline="") as fh:
+            time.sleep(0.05)
+        with gzip.open(out / f"{sym}_{period.replace('_', '')}.csv.gz", "wt", newline="") as fh:
             w = csv.writer(fh)
             w.writerow(["utc_minute", "open", "high", "low", "close"])
             for k in sorted(rows):
                 w.writerow(rows[k])
-        report[sym] = f"{len(rows)} bars, {failures} failed day(s)"
+        report[sym] = f"{len(rows)} {period} bars, {failures} failed request(s)"
         print(f"{sym}: {report[sym]}", flush=True)
     (out / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
 
