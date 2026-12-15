@@ -144,7 +144,6 @@ def test_scam_and_duplicate_channels_are_disabled():
     enabled = {c["id"] for c in CHANNELS_CONFIG if c["enabled"]}
     assert "US30_Forex_Signals" not in enabled   # crypto investment scam posts
     assert "fx_signals" not in enabled           # word-for-word copy of top_tradingsignals
-    assert "top_tradingsignals" in enabled
 
 
 # ---------------------------------------------------------------- 4. Pending orders
@@ -407,3 +406,102 @@ def test_gap_allowance_never_exceeds_fifteen_minutes():
     copier.fetch_channel_posts = _feed("ssfgold", _post("ssfgold", 100, "XAUUSD BUY 4180\nSL 4172\nTP 4190", age_sec=1200))
     copier.poll_cycle()
     copier.execute_signal.assert_not_called()
+
+
+# ---------------------------------------------------------------- 11. Targets written in pips
+def test_targets_written_in_pips_are_converted_from_the_entry():
+    # Real post DailyForexSignals (Sep 17): "50 pips" on gold is 5.0 points, not a shorthand price of 4350.
+    text = "XAUUSD SELL\n4307-4312\n\nCheckPoint : 50PiPs - 100PiPS- 500pips\n\n▫️SL : 4315"
+    sig = MultiChannelSignalParser.parse_message(text, "DailyForexSignals")
+    assert sig is not None and sig["is_valid"] is True
+    # The author counts pips from the first price of the zone (4307), not its middle.
+    assert sig["tps"] == [4302.0, 4297.0, 4257.0]
+    assert not sig.get("tps_synthesized")
+
+
+def test_take_profit_in_pips_is_not_read_as_a_shorthand_price():
+    text = "XAUUSD BUY\n4301 - 4296\n\nTakeprofit : 50PiPs - 100PiPS- 500pips\n\n▫️SL : 4291"
+    sig = MultiChannelSignalParser.parse_message(text, "DailyForexSignals")
+    assert sig["tps"][0] == 4306.0
+
+
+# ---------------------------------------------------------------- 12. Channel shortlist
+def test_copier_follows_only_the_dec15_shortlist():
+    # The shortlist approved on Dec 15 after replaying every signal from Sep 16 to Dec 15 on broker prices.
+    from src.integrations.telegram_multi_signal_copier import CHANNELS_CONFIG
+    enabled = {c["id"] for c in CHANNELS_CONFIG if c["enabled"]}
+    assert enabled == {"DailyForexSignals", "prosignalsfxx", "ssfgold"}
+
+
+def test_numbered_checkpoint_lines_in_pips_are_converted():
+    # Real post DailyForexSignals/1855 (Oct): one "CheckPoint N | xxPiPS" line per target.
+    text = ("XAUUSD Sell | 4083 - 4087\n\n\U0001f600CheckPoint 1 |  50PiPS\n\U0001f600CheckPoint 2 | 100PiPS\n"
+            "\U0001f600CheckPoint 3 | 500PiPS\n\n SL : 4093\n\nRisk Smart, Manage Your Capital \u2699\ufe0f")
+    sig = MultiChannelSignalParser.parse_message(text, "DailyForexSignals")
+    assert sig["tps"] == [4078.0, 4073.0, 4033.0]
+
+
+def test_tp_index_lines_in_pips_are_converted_for_sells_and_buys():
+    # Real posts DailyForexSignals/2494 and /2514 (Nov-Dec): "TP 1 40PIPS". Before: TPs 3840 and 3100.
+    sell = MultiChannelSignalParser.parse_message(
+        "GOLD SELL NOW 3853 -3859\n\n\u27a1\ufe0fTP 1 40PIPS \n\u27a1\ufe0fTP 2 70PIPS \n\u27a1\ufe0fTP 3 100 PIPS\n\n"
+        "\U0001f4b8 sl brekout 3863", "DailyForexSignals")
+    buy = MultiChannelSignalParser.parse_message(
+        "GOLD BUY NOW 3869 - 3860\n\n\u27a1\ufe0fTP 1 40PIPS \n\u27a1\ufe0fTP 2 70PIPS \n\u27a1\ufe0fTP 3 100 PIPS\n\n"
+        "\U0001f4b8sl breakout 3859\n\nManage your margin", "DailyForexSignals")
+    assert sell["tps"] == [3849.0, 3846.0, 3843.0]
+    assert buy["tps"] == [3873.0, 3876.0, 3879.0]
+
+
+def test_tp1_tp2_written_in_pips_are_converted():
+    sig = MultiChannelSignalParser.parse_message("XAUUSD BUY 4300\nSL 4290\nTP1: 50 pips\nTP2: 100 pips", "prosignalsfxx")
+    assert sig["tps"] == [4305.0, 4310.0]
+
+
+def test_a_promo_line_in_pips_does_not_replace_written_price_targets():
+    text = "XAUUSD BUY 4300\nTP1 4305\nTP2 4310\nSL 4290\nOur target: 500 pips this week"
+    sig = MultiChannelSignalParser.parse_message(text, "DailyForexSignals")
+    assert sig["tps"] == [4305.0, 4310.0]
+
+
+def test_parked_order_from_a_channel_no_longer_followed_is_dropped():
+    # Orders parked by the old cycle are restored from the Actions cache; a switched-off channel must not trade.
+    copier, ctr = _copier_with_spot(4178.0, 4178.2)
+    copier.state["pending_signals"] = [{
+        "key": "XAUUSD_BUY_4177.4_anabelsignals", "channel": "anabelsignals",
+        "sig": {"channel": "anabelsignals", "symbol": "XAUUSD", "side": "BUY", "order_type": "STOP",
+                "entry_min": 4177.4, "entry_max": 4177.4, "entry_mid": 4177.4, "sl": 4167.4,
+                "tps": [4197.4], "is_valid": True, "post_url": "https://t.me/anabelsignals/1"},
+        "expires_at": datetime.now(timezone.utc).timestamp() + 3600,
+    }]
+    copier.process_pending_signals()
+    assert not copier.execute_signal.called
+    assert copier.state["pending_signals"] == []
+
+
+def test_pip_targets_count_from_the_price_written_first_even_in_a_typo_zone():
+    # Real post DailyForexSignals/1850: "4122 - 4217" is a typo for a zone at 4122; the author later
+    # reported "+60 pips" from there. Measured from 4217 the targets were 100 points off.
+    text = "XAUUSD Buy | 4122 - 4217\n\nCheckPoint 1 |  50PiPS\nCheckPoint 2 | 100PiPS\nCheckPoint 3 | 500PiPS\n\n SL : 4112"
+    sig = MultiChannelSignalParser.parse_message(text, "DailyForexSignals")
+    assert sig["tps"] == [4127.0, 4132.0, 4172.0]
+
+
+def test_a_pips_line_with_trailing_words_is_not_a_target():
+    text = "XAUUSD BUY 4300\nTP1 4305\nTP2 4310\nSL 4290\nTarget: 500 pips this week"
+    sig = MultiChannelSignalParser.parse_message(text, "DailyForexSignals")
+    assert sig["tps"] == [4305.0, 4310.0]
+
+
+def test_two_labelled_pip_targets_on_one_line_are_both_read():
+    sig = MultiChannelSignalParser.parse_message("XAUUSD BUY 4300\nSL 4290\nTP1: 50 pips, TP2: 100 pips", "prosignalsfxx")
+    assert sig["tps"] == [4305.0, 4310.0]
+
+
+def test_sl_breakout_is_read_as_the_authors_stop():
+    # Real post DailyForexSignals/2514: the stop was ignored and a synthetic one used instead.
+    text = ("GOLD BUY NOW 3869 - 3860\n\n➡️TP 1 40PIPS \n➡️TP 2 70PIPS \n➡️TP 3 100 PIPS\n\n"
+            "\U0001f4b8sl breakout 3859\n\nManage your margin")
+    sig = MultiChannelSignalParser.parse_message(text, "DailyForexSignals")
+    assert sig["sl"] == 3859.0
+    assert sig.get("sl_source") != "PRICE_ACTION_SL"

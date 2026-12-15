@@ -1467,7 +1467,7 @@ def test_us30_forex_signals_gold_whitelist_authorized():
     channel_map = {c["id"]: c for c in CHANNELS_CONFIG}
     assert "XAUUSD" in channel_map["US30_Forex_Signals"]["assets"]
     assert "XAUUSD_GOLD_TRADING_FOREX" in channel_map
-    assert channel_map["XAUUSD_GOLD_TRADING_FOREX"]["enabled"] is True
+    # Switched off Dec 15, 2026 after the 90-day replay (deletes half its posts); the whitelist still stands.
 
 
 

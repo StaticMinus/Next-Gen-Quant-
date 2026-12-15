@@ -65,26 +65,40 @@ EDIT_WINDOW_SEC = float(os.getenv("EDIT_WINDOW_SEC", "900"))
 GAP_AGE_CAP_SEC = float(os.getenv("GAP_AGE_CAP_SEC", "900"))
 
 CHANNELS_CONFIG = [
-    # === PURE INTRADAY & SESSION SCALPING FLEET (Active, Consistent & Audited) ===
+    # === FOLLOWED CHANNELS ===
+    # Dec 15, 2026: each channel's signals from Sep 16 to Dec 15 were replayed on the broker's prices, and the
+    # copier now follows only the shortlist approved that day. Per complete trade: prosignalsfxx +0.09R (18),
+    # ssfgold +0.02R (74), DailyForexSignals -0.12R (60, once its pip targets and stops were read as written). None is proven.
     {"id": "ssfgold", "name": "SureShotFX Gold", "enabled": True, "assets": ["XAUUSD", "ALL"], "tier": 1, "yield_pct": 25.0, "peak_session": "London Pre-Market"},
-    {"id": "XAUUSD_GOLD_TRADING_FOREX", "name": "Forex Gold Trading", "enabled": True, "assets": ["XAUUSD", "ALL"], "tier": 1, "yield_pct": 80.0, "peak_session": "London Open"},
-    {"id": "anabelsignals", "name": "Anabel Signals", "enabled": True, "assets": ["ALL"], "tier": 1, "yield_pct": 63.2, "peak_session": "New York/London"},
+    # Off Dec 15, 2026 (90-day replay on broker prices): deletes half its posts; 30% of signals carry a stop loss.
+    {"id": "XAUUSD_GOLD_TRADING_FOREX", "name": "Forex Gold Trading", "enabled": False, "assets": ["XAUUSD", "ALL"], "tier": 1, "yield_pct": 80.0, "peak_session": "London Open"},
+    # Off Dec 15, 2026 (90-day replay on broker prices): -0.08R per trade over 108 complete signals.
+    {"id": "anabelsignals", "name": "Anabel Signals", "enabled": False, "assets": ["ALL"], "tier": 1, "yield_pct": 63.2, "peak_session": "New York/London"},
     {"id": "DailyForexSignals", "name": "Daily Forex Signals", "enabled": True, "assets": ["XAUUSD", "ALL"], "tier": 1, "yield_pct": 35.7, "peak_session": "London Open"},
     # Disabled Dec 15, 2026: posts crypto "invest $200, get $2,800 in 24h" schemes with fake testimonials.
     {"id": "US30_Forex_Signals", "name": "US30 Index & Gold Signals", "enabled": False, "assets": ["US30", "NAS100", "XAUUSD", "ALL"], "tier": 3, "yield_pct": 0.0, "peak_session": "Scam - disabled"},
-    {"id": "royal_pips_fx", "name": "Royal Pips FX", "enabled": True, "assets": ["XAUUSD", "ALL"], "tier": 1, "yield_pct": 78.9, "peak_session": "London Pre-Market"},
+    # Off Dec 15, 2026 (90-day replay on broker prices): never gives a stop loss; price has moved 0.73R before the post.
+    {"id": "royal_pips_fx", "name": "Royal Pips FX", "enabled": False, "assets": ["XAUUSD", "ALL"], "tier": 1, "yield_pct": 78.9, "peak_session": "London Pre-Market"},
     # Gold-only @TNVGold_bot feed (80/80 posts on Dec 15); its signals never name the instrument.
-    {"id": "fxscalpingpro", "name": "FX Scalping Pro", "enabled": True, "assets": ["XAUUSD", "ALL"], "tier": 1, "yield_pct": 90.0, "peak_session": "London/NY"},
-    {"id": "top_tradingsignals", "name": "TopTradingSignals", "enabled": True, "assets": ["ALL"], "tier": 2, "yield_pct": 15.4, "peak_session": "London/Asian"},
+    # Off Dec 15, 2026 (90-day replay on broker prices): -0.03R per trade over 335 complete signals.
+    {"id": "fxscalpingpro", "name": "FX Scalping Pro", "enabled": False, "assets": ["XAUUSD", "ALL"], "tier": 1, "yield_pct": 90.0, "peak_session": "London/NY"},
+    # Off Dec 15, 2026 (90-day replay on broker prices): -0.21R per trade over 19 complete signals.
+    {"id": "top_tradingsignals", "name": "TopTradingSignals", "enabled": False, "assets": ["ALL"], "tier": 2, "yield_pct": 15.4, "peak_session": "London/Asian"},
     {"id": "prosignalsfxx", "name": "ProSignalsFx", "enabled": True, "assets": ["ALL"], "tier": 2, "yield_pct": 11.1, "peak_session": "London/NY"},
-    {"id": "signalsproviderfx", "name": "Signals Provider FX", "enabled": True, "assets": ["ALL"], "tier": 2, "yield_pct": 76.5, "peak_session": "London/Tokyo"},
-    {"id": "forexgdpfree", "name": "Forex GDP Free Signals", "enabled": True, "assets": ["ALL"], "tier": 1, "yield_pct": 84.0, "peak_session": "London/NY"},
-    {"id": "elite_pips_hunter", "name": "Elite Pips Hunter", "enabled": True, "assets": ["XAUUSD"], "tier": 1, "yield_pct": 75.0, "peak_session": "London Open"},
-    {"id": "smart_pips_signals", "name": "Smart Pips Signals", "enabled": True, "assets": ["XAUUSD"], "tier": 1, "yield_pct": 40.0, "peak_session": "New York Open"},
-    {"id": "ultreos_forex", "name": "Ultreos Forex", "enabled": True, "assets": ["ALL"], "tier": 1, "yield_pct": 65.0, "peak_session": "London Open"},
+    # Off Dec 15, 2026 (90-day replay on broker prices): 10 signals in 90 days, 79% of posts are ads.
+    {"id": "signalsproviderfx", "name": "Signals Provider FX", "enabled": False, "assets": ["ALL"], "tier": 2, "yield_pct": 76.5, "peak_session": "London/Tokyo"},
+    # Off Dec 15, 2026 (90-day replay on broker prices): -0.11R per trade over 22 complete signals.
+    {"id": "forexgdpfree", "name": "Forex GDP Free Signals", "enabled": False, "assets": ["ALL"], "tier": 1, "yield_pct": 84.0, "peak_session": "London/NY"},
+    # Off Dec 15, 2026 (90-day replay on broker prices): no posts in 90 days.
+    {"id": "elite_pips_hunter", "name": "Elite Pips Hunter", "enabled": False, "assets": ["XAUUSD"], "tier": 1, "yield_pct": 75.0, "peak_session": "London Open"},
+    # Off Dec 15, 2026 (90-day replay on broker prices): 4 signals in 90 days.
+    {"id": "smart_pips_signals", "name": "Smart Pips Signals", "enabled": False, "assets": ["XAUUSD"], "tier": 1, "yield_pct": 40.0, "peak_session": "New York Open"},
+    # Off Dec 15, 2026 (90-day replay on broker prices): -0.36R per trade over 18 complete signals.
+    {"id": "ultreos_forex", "name": "Ultreos Forex", "enabled": False, "assets": ["ALL"], "tier": 1, "yield_pct": 65.0, "peak_session": "London Open"},
     # Disabled Dec 15, 2026: re-posts top_tradingsignals word for word, which doubled every position.
     {"id": "fx_signals", "name": "FX Signals Macro", "enabled": False, "assets": ["ALL"], "tier": 1, "yield_pct": 65.0, "peak_session": "London/NY"},
-    {"id": "wallstreet_pips", "name": "Wall Street Pips", "enabled": True, "assets": ["NAS100", "US30", "XAUUSD", "ALL"], "tier": 1, "yield_pct": 42.1, "peak_session": "New York Open"},
+    # Off Dec 15, 2026 (90-day replay on broker prices): 13 signals in 90 days, none complete.
+    {"id": "wallstreet_pips", "name": "Wall Street Pips", "enabled": False, "assets": ["NAS100", "US30", "XAUUSD", "ALL"], "tier": 1, "yield_pct": 42.1, "peak_session": "New York Open"},
 
     # === DORMANT / INACTIVE CHANNELS (Disabled to prevent wasted polling & latency) ===
     {"id": "XAUUSDSignalsFree", "name": "XAUUSD Signals Free", "enabled": False, "assets": ["XAUUSD"], "tier": 3, "yield_pct": 0.0, "peak_session": "Inactive"},
@@ -127,6 +141,58 @@ class MultiChannelSignalParser:
                             "COPPER": "COPPER", "TESLA": "TSLA", "TSLA": "TSLA", "APPLE": "AAPL", "AAPL": "AAPL",
                             "AMAZON": "AMZN", "NVIDIA": "NVDA", "NETFLIX": "NFLX", "MICROSOFT": "MSFT"}
     TRADED_NON_FX = {"XAUUSD", "USOIL", "BTCUSD", "ETHUSD", "US30", "NAS100", "SPX500", "GER40", "UK100"}
+
+    @staticmethod
+    def pip_size(symbol: str) -> float:
+        sym = (symbol or "").upper()
+        if "XAU" in sym:
+            return 0.1  # gold: 1 pip = $0.10, so "50 pips" = 5.0 points
+        if "JPY" in sym or "OIL" in sym:
+            return 0.01
+        if any(k in sym for k in ("BTC", "ETH", "US30", "NAS100", "SPX", "GER40", "UK100")):
+            return 1.0
+        return 0.0001
+
+    # A target line written as a distance, in the forms DailyForexSignals has used:
+    # "Takeprofit : 50PiPs - 100PiPS- 500pips", "😀CheckPoint 1 |  50PiPS", "➡️TP 1 40PIPS", and "TP1: 50 pips".
+    # The keyword must start its line and the distances must end it, so "Target: 500 pips this week" is not a target.
+    _PIP_LABEL = r"(?:TAKE[ \t]*PROFIT|TARGETS?|CHECK[ \t]*POINTS?|TPS?)[ \t]*(?:\d{1,2}\b[ \t]*)?[:=|\-.)]?[ \t]*"
+    PIP_TARGET_LINE = re.compile(
+        r"^[^\w\n]*" + _PIP_LABEL
+        + r"((?:(?:" + _PIP_LABEL + r")?\d+(?:\.\d+)?[ \t]*PIPS?\b[ \t\-–,/|&]*)+)[^\w\n]*$",
+        re.IGNORECASE | re.MULTILINE,
+    )
+
+    @classmethod
+    def apply_pip_targets(cls, sig: Dict[str, Any], text: str) -> None:
+        """
+        Targets written as distances become prices. The parsers read "50" as a shorthand gold price (4350),
+        or ignored the lines and synthesized targets (Dec 15 channel study, DailyForexSignals).
+        Distances count from the price written first, as the author does: "BUY | 4345 - 4340" was later
+        closed at "+55 pips" from 4345, and "Buy | 4122 - 4217" (a typo) reported "+60 pips" from 4122.
+        """
+        side = sig.get("side")
+        if side not in ("BUY", "SELL"):
+            return
+        anchor = (sig.get("entry_first")
+                  or (sig.get("entry_max") if side == "BUY" else sig.get("entry_min"))
+                  or sig.get("entry_mid"))
+        if not anchor:
+            return
+        dists = [float(x)
+                 for m in cls.PIP_TARGET_LINE.finditer(text or "")
+                 for x in re.findall(r"(\d+(?:\.\d+)?)[ \t]*PIPS?", m.group(1), re.IGNORECASE)]
+        if not dists:
+            return
+        step = cls.pip_size(sig.get("symbol"))
+        sign = 1 if side == "BUY" else -1
+        tps = [round(anchor + sign * d * step, 5) for d in dists]
+        lo, hi = sig.get("entry_min"), sig.get("entry_max")
+        if lo is not None and hi is not None and lo < tps[0] < hi:
+            # A target inside the zone means it is no entry range (the typo "Buy | 4122 - 4217"): enter where the author counts from.
+            sig["entry_min"] = sig["entry_max"] = sig["entry_mid"] = anchor
+        sig["tps"] = tps
+        sig.pop("tps_synthesized", None)
 
     @classmethod
     def headline_instrument(cls, text: str) -> Optional[str]:
@@ -563,6 +629,8 @@ class MultiChannelSignalParser:
             logger.info(f"⏭️ [Instrument Mismatch] @{channel}: post names {headline}, parser found {sig.get('symbol')}. Skipped.")
             return None
 
+        cls.apply_pip_targets(sig, text)
+
         # Check if channel is known to use TP1 as entry anchor
         if PatternMemory.should_promote_tp1(channel):
             sig["force_tp1_promotion"] = True
@@ -656,6 +724,7 @@ class MultiChannelSignalParser:
                     "channel": channel,
                     "symbol": sym,
                     "side": side,
+                    "entry_first": e1,
                     "entry_min": entry_min,
                     "entry_max": entry_max,
                     "entry_mid": entry_mid,
@@ -685,6 +754,7 @@ class MultiChannelSignalParser:
                 "channel": channel,
                 "symbol": raw_sym,
                 "side": side,
+                "entry_first": e1,
                 "entry_min": entry_min,
                 "entry_max": entry_max,
                 "entry_mid": entry_mid,
@@ -830,7 +900,7 @@ class MultiChannelSignalParser:
 
         # Standardized parameter tags
         m_entry_tag = re.search(r"(?:Entry(?:\s*Level)?|CURRENT\s*PRICE|Precio(?:\s*de\s*referencia)?|Precio|BUY\s*AREA|SELL\s*AREA)\s*[:=\-@]?\s*[\$]?(\d+(?:\.\d+)?)", text_clean, re.IGNORECASE)
-        m_sl_tag = re.search(r"(?:Stop\s*Loss|Stoploss|SL|Safe\s*Stop\s*Loss|Recommended\s*Stop\s*Loss)(?:\s*\([A-Z]+\))?\s*[:=\-]?\s*[\(\[]?\s*[\$]?(\d+(?:\.\d+)?)", text_clean, re.IGNORECASE)
+        m_sl_tag = re.search(r"(?:Stop\s*Loss|Stoploss|SL|Safe\s*Stop\s*Loss|Recommended\s*Stop\s*Loss)(?:[ \t]+(?:break[ \t]*out|brekout))?(?:\s*\([A-Z]+\))?\s*[:=\-]?\s*[\(\[]?\s*[\$]?(\d+(?:\.\d+)?)", text_clean, re.IGNORECASE)
         m_tp_tag = re.findall(r"(?:\b(?:Take\s*Profit|Target(?:\s*Level)?|TP|Goal)(?:\s*\([A-Z]+\))?(?:\s*[1-9¹²³⁴](?!\d))?|\bTP[1-9]\b)[\s:=-–—]*[\(\[]?\s*[\$]?(\d+(?:\.\d+)?)", text_clean, re.IGNORECASE)
 
         # 5. TAG STRUCTURED FORMAT (EliteTradingSignals, ProSignalsFx, xauusd_signals, TopTradingSignals, BestForexSignals)
@@ -910,6 +980,7 @@ class MultiChannelSignalParser:
                     "channel": channel,
                     "symbol": resolved_sym,
                     "side": side,
+                    "entry_first": e1,
                     "entry_min": min(e1, e2),
                     "entry_max": max(e1, e2),
                     "entry_mid": entry_mid,
@@ -1002,6 +1073,7 @@ class MultiChannelSignalParser:
                     "channel": channel,
                     "symbol": resolved_sym,
                     "side": side,
+                    "entry_first": e1,
                     "entry_min": min(e1, e2),
                     "entry_max": max(e1, e2),
                     "entry_mid": entry_mid,
@@ -2660,8 +2732,14 @@ class TelegramMultiSignalCopier:
         now_ts = time.time()
         still_waiting = []
         triggered = []
+        # Orders parked by an earlier cycle come back from the Actions cache; a channel switched off since must not trade.
+        followed = {c["id"]: c for c in CHANNELS_CONFIG if c.get("enabled")}
         for item in pending:
             sig = item.get("sig") or {}
+            item_ch = item.get("channel") or sig.get("channel")
+            if item_ch not in followed:
+                logger.info(f"⏭️ [Pending] {item.get('key')} dropped: @{item_ch} is no longer followed.")
+                continue
             if float(item.get("expires_at") or 0) <= now_ts:
                 logger.info(f"⌛ [Pending] {item.get('key')} expired without reaching its price. Dropped.")
                 continue
@@ -2684,10 +2762,9 @@ class TelegramMultiSignalCopier:
                 still_waiting.append(item)
         self.state["pending_signals"] = still_waiting
         self.save_state()
-        ch_by_id = {c["id"]: c for c in CHANNELS_CONFIG}
         for item in triggered:
             sig = item["sig"]
-            ch = ch_by_id.get(item.get("channel"), {"id": item.get("channel"), "assets": ["ALL"]})
+            ch = followed[item.get("channel") or sig.get("channel")]
             logger.info(f"🎯 [Pending] {item.get('key')} reached its price. Running pre-trade checks.")
             self._process_signal(sig, ch, sig.get("post_url", ""))
 
