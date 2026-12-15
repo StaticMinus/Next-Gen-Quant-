@@ -454,12 +454,11 @@ def test_parser_crypto_and_compact_formats():
     assert sig_btc["entry_mid"] == 63300.0
     assert sig_btc["sl"] == 62200.0
 
+    # Dec 15 audit: no instrument named. The old parser guessed EURUSD, which never trades near 0.58,
+    # so the post is skipped instead of traded on a guessed symbol.
     green_text = "SELL 0.5864 TP 0.5844 SL 0.6000"
     sig_green = MultiChannelSignalParser.parse_message(green_text, "GreenForexSignals")
-    assert sig_green is not None
-    assert sig_green["side"] == "SELL"
-    assert sig_green["entry_mid"] == 0.5864
-    assert sig_green["sl"] == 0.6000
+    assert sig_green is None or sig_green.get("is_valid") is False
 
 
 def test_asset_parameters_crypto_and_oil():

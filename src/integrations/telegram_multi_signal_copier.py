@@ -54,15 +54,21 @@ WHIPSAW_OPPOSITE_BLOCK_MIN = float(os.getenv("WHIPSAW_OPPOSITE_BLOCK_MIN", "90")
 WHIPSAW_PAUSE_HOURS = float(os.getenv("WHIPSAW_PAUSE_HOURS", "4"))                # hours a symbol is paused after 2 full-SL losses within a 6h session
 FULL_LOSS_USD = float(os.getenv("FULL_LOSS_USD", "25"))                           # per-position realized net loss counted as a full-SL loss
 
+# === Dec 15 audit: signal timing ===
+MAX_SIGNAL_AGE_SEC = float(os.getenv("MAX_SIGNAL_AGE_SEC", "300"))     # posts older than this are never traded
+PENDING_SIGNAL_TTL_MIN = float(os.getenv("PENDING_SIGNAL_TTL_MIN", "120"))  # how long a STOP/LIMIT signal waits for its price
+
 CHANNELS_CONFIG = [
     # === PURE INTRADAY & SESSION SCALPING FLEET (Active, Consistent & Audited) ===
     {"id": "ssfgold", "name": "SureShotFX Gold", "enabled": True, "assets": ["XAUUSD", "ALL"], "tier": 1, "yield_pct": 25.0, "peak_session": "London Pre-Market"},
     {"id": "XAUUSD_GOLD_TRADING_FOREX", "name": "Forex Gold Trading", "enabled": True, "assets": ["XAUUSD", "ALL"], "tier": 1, "yield_pct": 80.0, "peak_session": "London Open"},
     {"id": "anabelsignals", "name": "Anabel Signals", "enabled": True, "assets": ["ALL"], "tier": 1, "yield_pct": 63.2, "peak_session": "New York/London"},
     {"id": "DailyForexSignals", "name": "Daily Forex Signals", "enabled": True, "assets": ["XAUUSD", "ALL"], "tier": 1, "yield_pct": 35.7, "peak_session": "London Open"},
-    {"id": "US30_Forex_Signals", "name": "US30 Index & Gold Signals", "enabled": True, "assets": ["US30", "NAS100", "XAUUSD", "ALL"], "tier": 1, "yield_pct": 65.0, "peak_session": "New York Open"},
+    # Disabled Dec 15, 2026: posts crypto "invest $200, get $2,800 in 24h" schemes with fake testimonials.
+    {"id": "US30_Forex_Signals", "name": "US30 Index & Gold Signals", "enabled": False, "assets": ["US30", "NAS100", "XAUUSD", "ALL"], "tier": 3, "yield_pct": 0.0, "peak_session": "Scam - disabled"},
     {"id": "royal_pips_fx", "name": "Royal Pips FX", "enabled": True, "assets": ["XAUUSD", "ALL"], "tier": 1, "yield_pct": 78.9, "peak_session": "London Pre-Market"},
-    {"id": "fxscalpingpro", "name": "FX Scalping Pro", "enabled": True, "assets": ["ALL"], "tier": 1, "yield_pct": 90.0, "peak_session": "London/NY"},
+    # Gold-only @TNVGold_bot feed (80/80 posts on Dec 15); its signals never name the instrument.
+    {"id": "fxscalpingpro", "name": "FX Scalping Pro", "enabled": True, "assets": ["XAUUSD", "ALL"], "tier": 1, "yield_pct": 90.0, "peak_session": "London/NY"},
     {"id": "top_tradingsignals", "name": "TopTradingSignals", "enabled": True, "assets": ["ALL"], "tier": 2, "yield_pct": 15.4, "peak_session": "London/Asian"},
     {"id": "prosignalsfxx", "name": "ProSignalsFx", "enabled": True, "assets": ["ALL"], "tier": 2, "yield_pct": 11.1, "peak_session": "London/NY"},
     {"id": "signalsproviderfx", "name": "Signals Provider FX", "enabled": True, "assets": ["ALL"], "tier": 2, "yield_pct": 76.5, "peak_session": "London/Tokyo"},
@@ -70,7 +76,8 @@ CHANNELS_CONFIG = [
     {"id": "elite_pips_hunter", "name": "Elite Pips Hunter", "enabled": True, "assets": ["XAUUSD"], "tier": 1, "yield_pct": 75.0, "peak_session": "London Open"},
     {"id": "smart_pips_signals", "name": "Smart Pips Signals", "enabled": True, "assets": ["XAUUSD"], "tier": 1, "yield_pct": 40.0, "peak_session": "New York Open"},
     {"id": "ultreos_forex", "name": "Ultreos Forex", "enabled": True, "assets": ["ALL"], "tier": 1, "yield_pct": 65.0, "peak_session": "London Open"},
-    {"id": "fx_signals", "name": "FX Signals Macro", "enabled": True, "assets": ["ALL"], "tier": 1, "yield_pct": 65.0, "peak_session": "London/NY"},
+    # Disabled Dec 15, 2026: re-posts top_tradingsignals word for word, which doubled every position.
+    {"id": "fx_signals", "name": "FX Signals Macro", "enabled": False, "assets": ["ALL"], "tier": 1, "yield_pct": 65.0, "peak_session": "London/NY"},
     {"id": "wallstreet_pips", "name": "Wall Street Pips", "enabled": True, "assets": ["NAS100", "US30", "XAUUSD", "ALL"], "tier": 1, "yield_pct": 42.1, "peak_session": "New York Open"},
 
     # === DORMANT / INACTIVE CHANNELS (Disabled to prevent wasted polling & latency) ===
@@ -185,6 +192,16 @@ class MultiChannelSignalParser:
         if price == int(price):
             return False
         return 0.25 <= price <= 2.80
+
+    @classmethod
+    def is_gold_focused_channel(cls, channel: str) -> bool:
+        """True when the channel's configured primary asset is Gold (it may post 'BUY 3693' without naming it)."""
+        ch_l = str(channel).lower().lstrip("@")
+        for c in CHANNELS_CONFIG:
+            if c["id"].lower() == ch_l:
+                assets = c.get("assets") or []
+                return bool(assets) and assets[0] == "XAUUSD"
+        return False
 
     @classmethod
     def expand_shorthand_gold_price(cls, symbol: str, entry: float, val: Optional[float], side: str, is_sl: bool = True) -> Optional[float]:
@@ -454,6 +471,27 @@ class MultiChannelSignalParser:
             return True
         if has_forecast_indicator and not has_explicit_sl and not has_structured_target:
             return True
+        if cls._is_result_update_or_promo(text_clean):
+            return True
+        return False
+
+    @classmethod
+    def _is_result_update_or_promo(cls, text_clean: str) -> bool:
+        """
+        Status updates ("XAUUSD UPDATE ... TP1 HIT"), result brags ("+2100 Points reached") and sales
+        adverts ("50% OFF") repeat an old entry price or contain numbers; they are never new trades
+        (Dec 15 audit: ultreos_forex/10002 and forexgdpfree/2750 were read as fresh BUY signals).
+        """
+        t = text_clean.upper()
+        first_line = next((ln for ln in t.splitlines() if ln.strip()), "")
+        if re.search(r"\bUPDATE\b", first_line):
+            return True
+        if re.search(r"\b(?:TP|TARGET)\s*\d?\b[^\n]{0,25}?\b(?:HIT|DONE|COMPLETED?|REACHED|ACHIEVED|SMASHED)\b", t):
+            return True
+        if re.search(r"\b(?:POINTS|PIPS)\s+(?:REACHED|DONE)\b", t):
+            return True
+        if re.search(r"\d+\s*%\s*OFF\b|BLACK\s*FRIDAY", t):
+            return True
         return False
 
     @classmethod
@@ -481,10 +519,25 @@ class MultiChannelSignalParser:
         if PatternMemory.should_promote_tp1(channel):
             sig["force_tp1_promotion"] = True
 
+        sig["order_type"] = cls.detect_order_type(text, sig.get("side"))
+
         valid, err = cls.validate_directional_coherence(sig)
         sig["is_valid"] = valid
         sig["validation_error"] = err
         return sig
+
+    @classmethod
+    def detect_order_type(cls, text: str, side: Optional[str]) -> str:
+        """
+        Returns "STOP", "LIMIT" or "MARKET". A "BUY STOP 4177" is a breakout order that must not fill
+        below 4177, and a "BUY LIMIT 4170" must not fill above 4170, so the copier waits for those
+        prices instead of filling at market. "SELL\\nSTOP LOSS" is a stop-loss line, not an order type.
+        """
+        t = cls.clean_text(text)
+        for m in re.finditer(r"\b(BUY|SELL)[ \t]+(STOP|LIMIT)\b(?![ \t]*LOSS)", t, re.IGNORECASE):
+            if not side or m.group(1).upper() == str(side).upper():
+                return m.group(2).upper()
+        return "MARKET"
 
     @classmethod
     def _raw_parse_message(cls, text: str, channel: str) -> Optional[Dict[str, Any]]:
@@ -602,7 +655,7 @@ class MultiChannelSignalParser:
             m_ana_dir = re.search(r"\b(BUY|SELL|LONG|SHORT)\b", text_clean, re.IGNORECASE)
             m_ana_sl = re.search(r"(?:Stop\s*Loss|My\s*Stop\s*Loss|Recommended\s*Stop\s*Loss|Safe\s*Stop\s*Loss)\s*[:=\-]?\s*(\d+(?:\.\d+)?)", text_clean, re.IGNORECASE)
             m_ana_target = re.search(r"(?:Target|Goal)\s*[:=\-]?\s*(\d+(?:\.\d+)?)", text_clean, re.IGNORECASE)
-            m_ana_level = re.search(r"(?:tests|level|trading on|trading near|trading at|around|near)\b[^0-9\n]*?(\d+(?:\.\d+)?)", text_clean, re.IGNORECASE)
+            m_ana_level = re.search(r"(?:tests|level|pivot\s*point|trading on|trading near|trading at|around|near)\b[^0-9\n]*?(\d+(?:\.\d+)?)", text_clean, re.IGNORECASE)
             m_ana_bias = re.search(r"Bias\s*[-:=]\s*(Bullish|Bearish)", text_clean, re.IGNORECASE)
 
             if m_ana_sym and (m_ana_dir or m_ana_bias) and (m_ana_sl or (m_ana_level and m_ana_target) or m_ana_target):
@@ -616,6 +669,10 @@ class MultiChannelSignalParser:
                 entry = float(m_ana_level.group(1)) if m_ana_level else None
                 if entry is not None and not cls.is_plausible_asset_price(raw_sym, entry):
                     entry = None
+                if entry is None:
+                    # No price level stated: the old code made one up from the SL/TP midpoint, which
+                    # turned forecasts into trades with a fictional entry (Dec 15 audit). Skip instead.
+                    return None
                 tp = float(m_ana_target.group(1)) if m_ana_target else None
 
                 dist = 10.0 if ("XAU" in raw_sym or "GOLD" in raw_sym) else (0.20 if "JPY" in raw_sym else 0.0020)
@@ -707,11 +764,18 @@ class MultiChannelSignalParser:
                         detected_sym = alt
                         break
 
+        gold_focused = cls.is_gold_focused_channel(channel)
+
         def _resolve_sym_for_price(sym: str, price_val: float, raw_p_str: Optional[str] = None) -> Optional[str]:
-            """Resolves symbol-to-price plausibility; prevents non-Gold prices or '4H'/'3M' digits from becoming XAUUSD."""
-            if not has_explicit_sym and sym == "XAUUSD":
-                if 0.25 <= price_val <= 2.80 and price_val != int(price_val):
-                    return "EURUSD"
+            """
+            Resolves symbol-to-price plausibility. A post that names no instrument is only accepted on a
+            Gold-focused channel with a plausible Gold price; it is never guessed as EURUSD or as Gold on a
+            multi-asset channel (Dec 15 audit).
+            """
+            if not has_explicit_sym:
+                if gold_focused and cls.is_plausible_asset_price("XAUUSD", price_val, raw_p_str):
+                    return "XAUUSD"
+                return None
             if cls.is_plausible_asset_price(sym, price_val, raw_p_str):
                 return sym
             return None
@@ -899,8 +963,9 @@ class MultiChannelSignalParser:
             if not side:
                 break
             start_idx = m_at_cand.start()
-            preceding_context = text_clean[max(0, start_idx - 25):start_idx].lower()
-            if any(w in preceding_context for w in ["aiming", "target", "targeting", "tp", "goal"]):
+            preceding_context = text_clean[max(0, start_idx - 60):start_idx].lower()
+            # "toward(s) the imbalance at 174.20" names a destination, not an entry (Dec 15 audit).
+            if any(w in preceding_context for w in ["aiming", "target", "targeting", "tp", "goal", "toward"]):
                 continue
             raw_e_str = m_at_cand.group(1)
             entry = float(raw_e_str)
@@ -1044,7 +1109,8 @@ class MultiChannelSignalParser:
 
         # 10. LEGACY DIRECT FORMAT: "BUY GOLD 4280 SL 4270 TP 4288"
         m_legacy = re.search(r"(BUY|SELL)(?:\s+(?:NOW|MORE|GOLD|XAUUSD|AT|@))*[\s:\-@]*(\d{4}(?:\.\d+)?)", text_clean, re.IGNORECASE)
-        if m_legacy:
+        legacy_is_gold = (has_explicit_sym and detected_sym == "XAUUSD") or (not has_explicit_sym and gold_focused)
+        if m_legacy and legacy_is_gold:
             side = m_legacy.group(1).upper()
             entry = float(m_legacy.group(2))
             has_vip_sl = bool(re.search(r"(?:STOP\s*LOSS|SL)[\s:\-@]*VIP", text_clean, re.IGNORECASE))
@@ -1360,7 +1426,10 @@ class TelegramMultiSignalCopier:
             blocks = re.findall(block_pattern, resp.text)
             messages = []
             for pid, block_html in blocks:
-                m_txt = re.search(r'<div class="tgme_widget_message_text[^>]*>([\s\S]*?)</div>', block_html)
+                # A reply post carries the quoted parent text first (js-message_reply_text) and its own
+                # text second (js-message_text). Only the post's own text is a new instruction; reading
+                # the quote re-fired the parent signal late on every "TP1 hit" reply (Dec 15 audit).
+                m_txt = re.search(r'<div class="tgme_widget_message_text js-message_text[^"]*"[^>]*>([\s\S]*?)</div>', block_html)
                 if not m_txt:
                     continue
                 raw_html = m_txt.group(1)
@@ -1373,6 +1442,9 @@ class TelegramMultiSignalCopier:
                     post_item = {"post_id": pid, "post_url": post_url, "text": clean_text}
                     if m_time:
                         post_item["timestamp"] = m_time.group(1)
+                    m_reply = re.search(r'class="tgme_widget_message_reply[^"]*"[^>]*href="https://t\.me/[^/"]+/(\d+)"', block_html)
+                    if m_reply:
+                        post_item["reply_to_post_id"] = m_reply.group(1)
                     messages.append(post_item)
             return messages
         except Exception as e:
@@ -2406,6 +2478,316 @@ class TelegramMultiSignalCopier:
         except Exception as e:
             logger.error(f"Error in Breakeven manager: {e}")
 
+    @staticmethod
+    def _post_age_seconds(post: Dict[str, Any]) -> Optional[float]:
+        """Seconds since the post was published, or None when the post carries no timestamp."""
+        pub_ts = post.get("published_ts")
+        if isinstance(pub_ts, (int, float)) and pub_ts > 0:
+            return time.time() - float(pub_ts)
+        ts_str = post.get("timestamp") or post.get("date")
+        if not ts_str:
+            return None
+        try:
+            dt = datetime.fromisoformat(str(ts_str).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return time.time() - dt.timestamp()
+        except Exception:
+            return None
+
+    @staticmethod
+    def _pending_trigger_reached(sig: Dict[str, Any], curr_spot: float) -> bool:
+        """BUY STOP fills at/above entry, SELL STOP at/below; BUY LIMIT at/below, SELL LIMIT at/above."""
+        side = str(sig.get("side", "")).upper()
+        e_min, e_max = float(sig["entry_min"]), float(sig["entry_max"])
+        if sig.get("order_type") == "STOP":
+            return curr_spot >= e_min if side == "BUY" else curr_spot <= e_max
+        if sig.get("order_type") == "LIMIT":
+            return curr_spot <= e_max if side == "BUY" else curr_spot >= e_min
+        return True
+
+    def _park_pending_signal(self, sig: Dict[str, Any], ch_id: str, post_url: str, curr_spot: float):
+        pending = self.state.setdefault("pending_signals", [])
+        key = f"{sig['symbol']}_{sig['side']}_{round(sig['entry_mid'], 2)}_{ch_id}"
+        if any(item.get("key") == key for item in pending):
+            return
+        expires_at = time.time() + PENDING_SIGNAL_TTL_MIN * 60.0
+        pending.append({"key": key, "channel": ch_id, "sig": copy.deepcopy(sig), "expires_at": expires_at})
+        self.save_state()
+        label = f"{sig['side']} {sig.get('order_type')} {sig['symbol']} @ {sig['entry_mid']}"
+        logger.info(f"⏳ [Pending] {label} from {ch_id} parked (spot {curr_spot}); waits up to {PENDING_SIGNAL_TTL_MIN:.0f} min for its price.")
+        if not self.dry_run:
+            self.send_telegram_alert(
+                f"⏳ <b>Waiting: {label}</b>\n"
+                f"Spot {curr_spot} has not reached the entry yet. Watching for {PENDING_SIGNAL_TTL_MIN:.0f} min.\n"
+                f"🔗 <a href=\"{post_url}\">View in Telegram</a> ({ch_id})"
+            )
+
+    def process_pending_signals(self):
+        """Re-checks parked STOP/LIMIT signals: drops expired or invalidated ones, executes triggered ones."""
+        pending = self.state.get("pending_signals") or []
+        if not pending:
+            return
+        now_ts = time.time()
+        still_waiting = []
+        triggered = []
+        for item in pending:
+            sig = item.get("sig") or {}
+            if float(item.get("expires_at") or 0) <= now_ts:
+                logger.info(f"⌛ [Pending] {item.get('key')} expired without reaching its price. Dropped.")
+                continue
+            try:
+                spot = self.ctrader.get_spot_price(sig["symbol"])
+            except Exception:
+                spot = None
+            if not spot or float(spot.get("ask") or 0) <= 0 or float(spot.get("bid") or 0) <= 0:
+                still_waiting.append(item)
+                continue
+            side = str(sig.get("side", "")).upper()
+            curr_spot = float(spot["ask"] if side == "BUY" else spot["bid"])
+            sl = sig.get("sl")
+            if sl and ((side == "BUY" and float(spot["bid"]) <= float(sl)) or (side == "SELL" and float(spot["ask"]) >= float(sl))):
+                logger.info(f"⏭️ [Pending] {item.get('key')} invalidated: price reached SL {sl} before entry. Dropped.")
+                continue
+            if self._pending_trigger_reached(sig, curr_spot):
+                triggered.append(item)
+            else:
+                still_waiting.append(item)
+        self.state["pending_signals"] = still_waiting
+        self.save_state()
+        ch_by_id = {c["id"]: c for c in CHANNELS_CONFIG}
+        for item in triggered:
+            sig = item["sig"]
+            ch = ch_by_id.get(item.get("channel"), {"id": item.get("channel"), "assets": ["ALL"]})
+            logger.info(f"🎯 [Pending] {item.get('key')} reached its price. Running pre-trade checks.")
+            self._process_signal(sig, ch, sig.get("post_url", ""))
+
+    def _process_signal(self, sig: Dict[str, Any], ch: Dict[str, Any], post_url: str):
+        """Runs every pre-trade guard for one parsed, valid signal and executes it if all pass."""
+        ch_id = ch["id"]
+        symbol = sig["symbol"]
+        side = sig["side"]
+
+        # Invariant 30: Channel Asset Whitelist Guard
+        # If a channel has an explicit asset specialization, reject non-whitelisted assets.
+        allowed_assets = ch.get("assets", ["ALL"])
+        if "ALL" not in allowed_assets and symbol not in allowed_assets:
+            logger.info(
+                f"⏭️ [Invariant 30] Blocked {symbol} {side} from {ch_id}: "
+                f"asset '{symbol}' is not authorized in channel whitelist {allowed_assets}."
+            )
+            return
+
+        sig_key = f"{symbol}_{side}_{round(sig['entry_mid'], 2)}_{ch_id}"
+
+        if sig_key in self.state.get("executed_signal_keys", []):
+            logger.debug(f"Skipping already executed signal {sig_key}")
+            return
+
+        if self.check_conflicts(symbol, side):
+            if not self.dry_run:
+                self.send_telegram_alert(
+                    f"🛡️ <b>Conflict Shield: {symbol}</b>\n"
+                    f"Skipped {side} (opposing active)\n"
+                    f"🔗 <a href=\"{post_url}\">View in Telegram</a> ({ch_id})"
+                )
+            return
+
+        # Invariant 45: Anti-Whipsaw Circuit Breaker & Daily Loss Halt
+        breaker_reason = self.check_whipsaw_breaker(symbol, side)
+        if breaker_reason:
+            logger.info(f"🛑 [Invariant 45 Whipsaw Breaker] {symbol} {side} skipped: {breaker_reason}.")
+            if not self.dry_run:
+                self.send_telegram_alert(
+                    f"🛑 <b>Whipsaw Guard: {symbol}</b>\n"
+                    f"Skipped {side}: {breaker_reason}\n"
+                    f"🔗 <a href=\"{post_url}\">View in Telegram</a> ({ch_id})"
+                )
+            return
+
+        # Verify live spot price and anti-chase
+        spot = self.ctrader.get_spot_price(symbol)
+        if not spot or float(spot.get("ask") or 0.0) <= 0 or float(spot.get("bid") or 0.0) <= 0:
+            logger.warning(f"Could not fetch spot price for {symbol}. Skipping.")
+            return
+
+        curr_spot = float(spot["ask"] if side == "BUY" else spot["bid"])
+        params = self.get_asset_parameters(symbol)
+
+        # STOP / LIMIT signals wait for their price instead of filling at market (Dec 15 audit).
+        if sig.get("order_type") in ("STOP", "LIMIT") and not self._pending_trigger_reached(sig, curr_spot):
+            self._park_pending_signal(sig, ch_id, post_url, curr_spot)
+            return
+
+        # Check if price is within acceptable distance from entry range (Directional Anti-Chase)
+        e_min = sig["entry_min"]
+        e_max = sig["entry_max"]
+        raw_sl = sig.get("sl")
+        dist_from_zone = 0.0
+
+        from src.strategies.price_action_sl_engine import PriceActionSLEngine
+        min_noise_floor = PriceActionSLEngine.get_min_noise_floor_distance(symbol)
+
+        if side == "BUY":
+            if curr_spot > e_max:
+                # Price is running away upwards towards TP (Adverse Chasing)
+                dist_from_zone = curr_spot - e_max
+            elif curr_spot < e_min:
+                # Price is at a discount (favorable dip for scalping!)
+                if raw_sl and raw_sl < e_min and curr_spot <= (raw_sl + min_noise_floor):
+                    # Price dipped too far and is inside or has breached the Stop Loss noise zone
+                    logger.info(f"⏭️ Signal Invalidation: {symbol} spot {curr_spot} reached or within noise floor ({min_noise_floor}) of SL {raw_sl}. Skipping.")
+                    if not self.dry_run:
+                        self.send_telegram_alert(
+                            f"⏭️ <b>Aborted: {side} {symbol}</b>\n"
+                            f"Market reached SL zone ({raw_sl}) before entry\n"
+                            f"🔗 <a href=\"{post_url}\">View in Telegram</a> ({ch_id})"
+                        )
+                    return
+                else:
+                    # Valid discount scalp entry!
+                    dist_from_zone = 0.0
+        else:  # SELL
+            if curr_spot < e_min:
+                # Price is running away downwards towards TP (Adverse Chasing)
+                dist_from_zone = e_min - curr_spot
+            elif curr_spot > e_max:
+                # Price rallied into a premium (favorable rally for selling!)
+                if raw_sl and raw_sl > e_max and curr_spot >= (raw_sl - min_noise_floor):
+                    # Price spiked too high and is inside or has reached Stop Loss noise zone
+                    logger.info(f"⏭️ Signal Invalidation: {symbol} spot {curr_spot} reached or within noise floor ({min_noise_floor}) of SL {raw_sl}. Skipping.")
+                    if not self.dry_run:
+                        self.send_telegram_alert(
+                            f"⏭️ <b>Aborted: {side} {symbol}</b>\n"
+                            f"Market reached SL zone ({raw_sl}) before entry\n"
+                            f"🔗 <a href=\"{post_url}\">View in Telegram</a> ({ch_id})"
+                        )
+                    return
+                else:
+                    # Valid premium scalp entry!
+                    dist_from_zone = 0.0
+
+        # Invariant 37: Target Exhaustion & Smart Target Promotion Guard
+        # Only consider TP1 exhausted if spot already reached TP1 or remaining reward < min_viable_reward
+        is_exhausted = False
+        exhaustion_reason = ""
+        if sig.get("tps"):
+            tp1 = sig["tps"][0]
+            entry_ref = sig.get("entry_mid", (e_min + e_max) / 2.0)
+            total_target_span = abs(tp1 - entry_ref)
+            min_viable_reward = params.get("min_viable_reward", 0.0008)
+
+            if side == "BUY":
+                if curr_spot >= tp1:
+                    is_exhausted = True
+                    exhaustion_reason = f"Spot {curr_spot} already reached or exceeded TP1 ({tp1})"
+                elif curr_spot > e_max and total_target_span > 0:
+                    rem_reward = tp1 - curr_spot
+                    consumed_ratio = (curr_spot - entry_ref) / total_target_span
+                    if rem_reward < min_viable_reward:
+                        is_exhausted = True
+                        exhaustion_reason = (
+                            f"Spot {curr_spot} consumed {consumed_ratio*100:.1f}% of target span "
+                            f"(remaining reward {rem_reward:.4f} < min required {min_viable_reward:.4f})"
+                        )
+            else:  # SELL
+                if curr_spot <= tp1:
+                    is_exhausted = True
+                    exhaustion_reason = f"Spot {curr_spot} already reached or exceeded TP1 ({tp1})"
+                elif curr_spot < e_min and total_target_span > 0:
+                    rem_reward = curr_spot - tp1
+                    consumed_ratio = (entry_ref - curr_spot) / total_target_span
+                    if rem_reward < min_viable_reward:
+                        is_exhausted = True
+                        exhaustion_reason = (
+                            f"Spot {curr_spot} consumed {consumed_ratio*100:.1f}% of target span "
+                            f"(remaining reward {rem_reward:.4f} < min required {min_viable_reward:.4f})"
+                        )
+
+            if is_exhausted:
+                viable_higher_tps = [
+                    tp for tp in sig.get("tps", [])
+                    if ((tp - curr_spot) >= min_viable_reward if side == "BUY" else (curr_spot - tp) >= min_viable_reward)
+                ]
+                max_rollover_slip = params.get("max_rollover_slippage", params["max_slippage"] * 1.5)
+                if viable_higher_tps and dist_from_zone <= max_rollover_slip:
+                    logger.info(
+                        f"🎯 [Invariant 37 Smart Target Promotion] {symbol} {side} TP1 ({tp1}) exhausted at {curr_spot}; "
+                        f"promoting higher targets {viable_higher_tps}."
+                    )
+                    sig["tps"] = viable_higher_tps
+                else:
+                    logger.info(f"🛑 [Invariant 37] Target Exhaustion Guard: {symbol} {side} skipped. {exhaustion_reason}.")
+                    if not self.dry_run:
+                        self.send_telegram_alert(
+                            f"🛑 <b>SIGNAL ABORTED: Target Exhausted</b>\n"
+                            f"Action: {side} {symbol} (Target {tp1})\n"
+                            f"Reason: {exhaustion_reason}\n"
+                            f"🔗 <a href=\"{post_url}\">View in Telegram</a> ({ch_id})"
+                        )
+                    return
+
+        if is_exhausted or dist_from_zone > params["max_slippage"]:
+            # Invariant 22/29/31: Smart Multi-Target Rollover & Momentum Anti-Chase Gate
+            max_rollover_slip = params.get("max_rollover_slippage", params["max_slippage"] * 1.5)
+            candidate_tps = [tp for tp in sig.get("tps", []) if (tp > curr_spot if side == "BUY" else tp < curr_spot)]
+            rollover_executed = False
+
+            if candidate_tps and dist_from_zone <= max_rollover_slip:
+                ratcheted_sl = round(e_max if side == "BUY" else e_min, 5)
+                ratcheted_risk = abs(curr_spot - ratcheted_sl)
+                min_risk_dist = params.get("be_buffer", 0.5)
+                eff_risk = max(ratcheted_risk, min_risk_dist)
+                min_viable_reward = params.get("min_viable_reward", 0.0008)
+                scalp_tp1_dist = params.get("scalp_tp1_dist", min_viable_reward)
+                orig_tp1 = sig["tps"][0] if sig.get("tps") else None
+                tp1_already_passed = bool(orig_tp1 is not None and ((curr_spot >= orig_tp1) if side == "BUY" else (curr_spot <= orig_tp1)))
+
+                # Evaluate candidate targets:
+                # - Strictly require >= 1.5 * eff_risk for multi-target rollover to prevent entry on low R:R momentum chases.
+                viable_tp = None
+                viable_index = None
+                for i, tp in enumerate(candidate_tps):
+                    reward = abs(tp - curr_spot)
+                    if reward >= (1.5 * eff_risk):
+                        viable_tp = tp
+                        viable_index = i
+                        break
+
+                if viable_tp is not None:
+                    remaining_tps = candidate_tps[viable_index:]
+                    remaining_reward = abs(viable_tp - curr_spot)
+                    logger.info(
+                        f"🎯 Invariant 29 Smart Multi-Target Rollover: {symbol} spot {curr_spot} passed entry zone (+{dist_from_zone:.4f} <= max {max_rollover_slip:.4f}), "
+                        f"target {viable_tp} offers {remaining_reward:.4f} reward vs {eff_risk:.4f} ratcheted risk. Proceeding with ratcheted SL {ratcheted_sl}."
+                    )
+                    rollover_sig = copy.deepcopy(sig)
+                    rollover_sig["original_provider_sl"] = sig.get("sl")
+                    rollover_sig["sl"] = ratcheted_sl
+                    rollover_sig["tps"] = remaining_tps
+                    rollover_sig["is_target_rollover"] = True
+                    rollover_sig["rollover_tp"] = viable_tp
+                    self.execute_signal(rollover_sig, curr_spot)
+                    rollover_executed = True
+
+            if rollover_executed:
+                return
+
+            # If rollover was not eligible, block with Anti-Chase skip alert
+            is_fx_sym = not any(k in symbol.upper() for k in ["XAU", "GOLD", "BTC", "ETH", "US30", "NAS100", "SPX", "OIL", "USOIL", "JPY"])
+            dist_str = f"{dist_from_zone:.5f}" if is_fx_sym else f"{dist_from_zone:.2f}"
+            logger.info(f"⏭️ Anti-Chase Filter: {symbol} spot {curr_spot} is {dist_str} adverse pts from entry zone (max {params['max_slippage']}). Skipping.")
+            if not self.dry_run:
+                self.send_telegram_alert(
+                    f"⏭️ <b>SIGNAL SKIPPED: Anti-Chase Limit Exceeded</b>\n"
+                    f"Action: {side} {symbol} @ {sig.get('entry_mid')} (Spot: {curr_spot}, +{dist_str} pts away)\n"
+                    f"🔗 <a href=\"{post_url}\">View in Telegram</a> ({ch_id})"
+                )
+            return
+
+        # Execute order
+        self.execute_signal(sig, curr_spot)
+
     def poll_cycle(self):
         """Executes a single polling and evaluation cycle across all configured channels."""
         if not self.check_market_hours():
@@ -2423,6 +2805,9 @@ class TelegramMultiSignalCopier:
 
         # Invariant 45: refresh realized-loss circuit breakers (daily halt + whipsaw log)
         self.refresh_loss_guards()
+
+        # Parked STOP/LIMIT signals are checked every cycle, even when no channel is due for a poll.
+        self.process_pending_signals()
 
         watermarks = self.state.setdefault("watermarks", {})
         now_ts = time.time()
@@ -2512,223 +2897,16 @@ class TelegramMultiSignalCopier:
                         )
                     continue
 
-                symbol = sig["symbol"]
-                side = sig["side"]
-
-                # Invariant 30: Channel Asset Whitelist Guard
-                # If a channel has an explicit asset specialization, reject non-whitelisted assets.
-                allowed_assets = ch.get("assets", ["ALL"])
-                if "ALL" not in allowed_assets and symbol not in allowed_assets:
+                # Stale-post guard: a post seen late (runner restart, feed gap) is never traded.
+                age = self._post_age_seconds(p)
+                if age is not None and age > MAX_SIGNAL_AGE_SEC:
                     logger.info(
-                        f"⏭️ [Invariant 30] Blocked {symbol} {side} from {ch_id}: "
-                        f"asset '{symbol}' is not authorized in channel whitelist {allowed_assets}."
+                        f"⌛ [Stale Signal] {sig.get('side')} {sig.get('symbol')} from {ch_id} (Post #{pid}) is "
+                        f"{age / 60.0:.1f} min old (max {MAX_SIGNAL_AGE_SEC / 60.0:.1f} min). Skipped."
                     )
                     continue
 
-                sig_key = f"{symbol}_{side}_{round(sig['entry_mid'], 2)}_{ch_id}"
-
-                if sig_key in self.state.get("executed_signal_keys", []):
-                    logger.debug(f"Skipping already executed signal {sig_key}")
-                    continue
-
-                if self.check_conflicts(symbol, side):
-                    if not self.dry_run:
-                        self.send_telegram_alert(
-                            f"🛡️ <b>Conflict Shield: {symbol}</b>\n"
-                            f"Skipped {side} (opposing active)\n"
-                            f"🔗 <a href=\"{post_url}\">View in Telegram</a> ({ch_id})"
-                        )
-                    continue
-
-                # Invariant 45: Anti-Whipsaw Circuit Breaker & Daily Loss Halt
-                breaker_reason = self.check_whipsaw_breaker(symbol, side)
-                if breaker_reason:
-                    logger.info(f"🛑 [Invariant 45 Whipsaw Breaker] {symbol} {side} skipped: {breaker_reason}.")
-                    if not self.dry_run:
-                        self.send_telegram_alert(
-                            f"🛑 <b>Whipsaw Guard: {symbol}</b>\n"
-                            f"Skipped {side}: {breaker_reason}\n"
-                            f"🔗 <a href=\"{post_url}\">View in Telegram</a> ({ch_id})"
-                        )
-                    continue
-
-                # Verify live spot price and anti-chase
-                spot = self.ctrader.get_spot_price(symbol)
-                if not spot or float(spot.get("ask") or 0.0) <= 0 or float(spot.get("bid") or 0.0) <= 0:
-                    logger.warning(f"Could not fetch spot price for {symbol}. Skipping.")
-                    continue
-
-                curr_spot = float(spot["ask"] if side == "BUY" else spot["bid"])
-                params = self.get_asset_parameters(symbol)
-
-                # Check if price is within acceptable distance from entry range (Directional Anti-Chase)
-                e_min = sig["entry_min"]
-                e_max = sig["entry_max"]
-                raw_sl = sig.get("sl")
-                dist_from_zone = 0.0
-
-                from src.strategies.price_action_sl_engine import PriceActionSLEngine
-                min_noise_floor = PriceActionSLEngine.get_min_noise_floor_distance(symbol)
-
-                if side == "BUY":
-                    if curr_spot > e_max:
-                        # Price is running away upwards towards TP (Adverse Chasing)
-                        dist_from_zone = curr_spot - e_max
-                    elif curr_spot < e_min:
-                        # Price is at a discount (favorable dip for scalping!)
-                        if raw_sl and raw_sl < e_min and curr_spot <= (raw_sl + min_noise_floor):
-                            # Price dipped too far and is inside or has breached the Stop Loss noise zone
-                            logger.info(f"⏭️ Signal Invalidation: {symbol} spot {curr_spot} reached or within noise floor ({min_noise_floor}) of SL {raw_sl}. Skipping.")
-                            if not self.dry_run:
-                                self.send_telegram_alert(
-                                    f"⏭️ <b>Aborted: {side} {symbol}</b>\n"
-                                    f"Market reached SL zone ({raw_sl}) before entry\n"
-                                    f"🔗 <a href=\"{post_url}\">View in Telegram</a> ({ch_id})"
-                                )
-                            continue
-                        else:
-                            # Valid discount scalp entry!
-                            dist_from_zone = 0.0
-                else:  # SELL
-                    if curr_spot < e_min:
-                        # Price is running away downwards towards TP (Adverse Chasing)
-                        dist_from_zone = e_min - curr_spot
-                    elif curr_spot > e_max:
-                        # Price rallied into a premium (favorable rally for selling!)
-                        if raw_sl and raw_sl > e_max and curr_spot >= (raw_sl - min_noise_floor):
-                            # Price spiked too high and is inside or has reached Stop Loss noise zone
-                            logger.info(f"⏭️ Signal Invalidation: {symbol} spot {curr_spot} reached or within noise floor ({min_noise_floor}) of SL {raw_sl}. Skipping.")
-                            if not self.dry_run:
-                                self.send_telegram_alert(
-                                    f"⏭️ <b>Aborted: {side} {symbol}</b>\n"
-                                    f"Market reached SL zone ({raw_sl}) before entry\n"
-                                    f"🔗 <a href=\"{post_url}\">View in Telegram</a> ({ch_id})"
-                                )
-                            continue
-                        else:
-                            # Valid premium scalp entry!
-                            dist_from_zone = 0.0
-
-                # Invariant 37: Target Exhaustion & Smart Target Promotion Guard
-                # Only consider TP1 exhausted if spot already reached TP1 or remaining reward < min_viable_reward
-                is_exhausted = False
-                exhaustion_reason = ""
-                if sig.get("tps"):
-                    tp1 = sig["tps"][0]
-                    entry_ref = sig.get("entry_mid", (e_min + e_max) / 2.0)
-                    total_target_span = abs(tp1 - entry_ref)
-                    min_viable_reward = params.get("min_viable_reward", 0.0008)
-
-                    if side == "BUY":
-                        if curr_spot >= tp1:
-                            is_exhausted = True
-                            exhaustion_reason = f"Spot {curr_spot} already reached or exceeded TP1 ({tp1})"
-                        elif curr_spot > e_max and total_target_span > 0:
-                            rem_reward = tp1 - curr_spot
-                            consumed_ratio = (curr_spot - entry_ref) / total_target_span
-                            if rem_reward < min_viable_reward:
-                                is_exhausted = True
-                                exhaustion_reason = (
-                                    f"Spot {curr_spot} consumed {consumed_ratio*100:.1f}% of target span "
-                                    f"(remaining reward {rem_reward:.4f} < min required {min_viable_reward:.4f})"
-                                )
-                    else:  # SELL
-                        if curr_spot <= tp1:
-                            is_exhausted = True
-                            exhaustion_reason = f"Spot {curr_spot} already reached or exceeded TP1 ({tp1})"
-                        elif curr_spot < e_min and total_target_span > 0:
-                            rem_reward = curr_spot - tp1
-                            consumed_ratio = (entry_ref - curr_spot) / total_target_span
-                            if rem_reward < min_viable_reward:
-                                is_exhausted = True
-                                exhaustion_reason = (
-                                    f"Spot {curr_spot} consumed {consumed_ratio*100:.1f}% of target span "
-                                    f"(remaining reward {rem_reward:.4f} < min required {min_viable_reward:.4f})"
-                                )
-
-                    if is_exhausted:
-                        viable_higher_tps = [
-                            tp for tp in sig.get("tps", [])
-                            if ((tp - curr_spot) >= min_viable_reward if side == "BUY" else (curr_spot - tp) >= min_viable_reward)
-                        ]
-                        max_rollover_slip = params.get("max_rollover_slippage", params["max_slippage"] * 1.5)
-                        if viable_higher_tps and dist_from_zone <= max_rollover_slip:
-                            logger.info(
-                                f"🎯 [Invariant 37 Smart Target Promotion] {symbol} {side} TP1 ({tp1}) exhausted at {curr_spot}; "
-                                f"promoting higher targets {viable_higher_tps}."
-                            )
-                            sig["tps"] = viable_higher_tps
-                        else:
-                            logger.info(f"🛑 [Invariant 37] Target Exhaustion Guard: {symbol} {side} skipped. {exhaustion_reason}.")
-                            if not self.dry_run:
-                                self.send_telegram_alert(
-                                    f"🛑 <b>SIGNAL ABORTED: Target Exhausted</b>\n"
-                                    f"Action: {side} {symbol} (Target {tp1})\n"
-                                    f"Reason: {exhaustion_reason}\n"
-                                    f"🔗 <a href=\"{post_url}\">View in Telegram</a> ({ch_id})"
-                                )
-                            continue
-
-                if is_exhausted or dist_from_zone > params["max_slippage"]:
-                    # Invariant 22/29/31: Smart Multi-Target Rollover & Momentum Anti-Chase Gate
-                    max_rollover_slip = params.get("max_rollover_slippage", params["max_slippage"] * 1.5)
-                    candidate_tps = [tp for tp in sig.get("tps", []) if (tp > curr_spot if side == "BUY" else tp < curr_spot)]
-                    rollover_executed = False
-
-                    if candidate_tps and dist_from_zone <= max_rollover_slip:
-                        ratcheted_sl = round(e_max if side == "BUY" else e_min, 5)
-                        ratcheted_risk = abs(curr_spot - ratcheted_sl)
-                        min_risk_dist = params.get("be_buffer", 0.5)
-                        eff_risk = max(ratcheted_risk, min_risk_dist)
-                        min_viable_reward = params.get("min_viable_reward", 0.0008)
-                        scalp_tp1_dist = params.get("scalp_tp1_dist", min_viable_reward)
-                        orig_tp1 = sig["tps"][0] if sig.get("tps") else None
-                        tp1_already_passed = bool(orig_tp1 is not None and ((curr_spot >= orig_tp1) if side == "BUY" else (curr_spot <= orig_tp1)))
-
-                        # Evaluate candidate targets:
-                        # - Strictly require >= 1.5 * eff_risk for multi-target rollover to prevent entry on low R:R momentum chases.
-                        viable_tp = None
-                        viable_index = None
-                        for i, tp in enumerate(candidate_tps):
-                            reward = abs(tp - curr_spot)
-                            if reward >= (1.5 * eff_risk):
-                                viable_tp = tp
-                                viable_index = i
-                                break
-
-                        if viable_tp is not None:
-                            remaining_tps = candidate_tps[viable_index:]
-                            remaining_reward = abs(viable_tp - curr_spot)
-                            logger.info(
-                                f"🎯 Invariant 29 Smart Multi-Target Rollover: {symbol} spot {curr_spot} passed entry zone (+{dist_from_zone:.4f} <= max {max_rollover_slip:.4f}), "
-                                f"target {viable_tp} offers {remaining_reward:.4f} reward vs {eff_risk:.4f} ratcheted risk. Proceeding with ratcheted SL {ratcheted_sl}."
-                            )
-                            rollover_sig = copy.deepcopy(sig)
-                            rollover_sig["original_provider_sl"] = sig.get("sl")
-                            rollover_sig["sl"] = ratcheted_sl
-                            rollover_sig["tps"] = remaining_tps
-                            rollover_sig["is_target_rollover"] = True
-                            rollover_sig["rollover_tp"] = viable_tp
-                            self.execute_signal(rollover_sig, curr_spot)
-                            rollover_executed = True
-
-                    if rollover_executed:
-                        continue
-
-                    # If rollover was not eligible, block with Anti-Chase skip alert
-                    is_fx_sym = not any(k in symbol.upper() for k in ["XAU", "GOLD", "BTC", "ETH", "US30", "NAS100", "SPX", "OIL", "USOIL", "JPY"])
-                    dist_str = f"{dist_from_zone:.5f}" if is_fx_sym else f"{dist_from_zone:.2f}"
-                    logger.info(f"⏭️ Anti-Chase Filter: {symbol} spot {curr_spot} is {dist_str} adverse pts from entry zone (max {params['max_slippage']}). Skipping.")
-                    if not self.dry_run:
-                        self.send_telegram_alert(
-                            f"⏭️ <b>SIGNAL SKIPPED: Anti-Chase Limit Exceeded</b>\n"
-                            f"Action: {side} {symbol} @ {sig.get('entry_mid')} (Spot: {curr_spot}, +{dist_str} pts away)\n"
-                            f"🔗 <a href=\"{post_url}\">View in Telegram</a> ({ch_id})"
-                        )
-                    continue
-
-                # Execute order
-                self.execute_signal(sig, curr_spot)
+                self._process_signal(sig, ch, post_url)
 
         # Manage active trades (Breakeven locks)
         self.manage_active_breakeven()

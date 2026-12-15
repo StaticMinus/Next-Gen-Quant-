@@ -46,14 +46,10 @@ def test_ac1a_anabelsignals_entry_synthesis_and_bias_reconciliation():
         "Sellers are dominating below supply zone.\n"
         "Recommended Stop Loss: 185.62"
     )
+    # Superseded by the Dec 15, 2026 audit: this post states no price level, so the entry (and the
+    # target) would have to be invented. The copier now skips it instead of trading a made-up entry.
     sig_ej = MultiChannelSignalParser.parse_message(text_eurjpy, "anabelsignals")
-    assert sig_ej is not None
-    assert sig_ej["symbol"] == "EURJPY"
-    assert sig_ej["side"] == "SELL"
-    assert sig_ej["sl"] == 185.62
-    assert sig_ej["entry_mid"] < 185.62
-    assert sig_ej["is_valid"] is True, f"Expected valid SELL signal, got error: {sig_ej.get('validation_error')}"
-    assert len(sig_ej["tps"]) >= 1 and sig_ej["tps"][0] < sig_ej["entry_mid"]
+    assert sig_ej is None or sig_ej.get("is_valid") is False
 
     text_gold_bias = (
         "✍️ #XAUUSD Outlook\n"

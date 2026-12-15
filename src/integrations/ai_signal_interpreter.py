@@ -67,8 +67,12 @@ class AISignalInterpreter:
         entry_min = None
         entry_max = None
 
+        # The entry must follow an entry marker or the direction word itself. An optional marker let the
+        # first number anywhere in the post (a stop loss, "33 pips", a date) become the entry (Dec 15 audit).
+        marker = r"(?:ENTRY(?:\s*ZONE)?|NOW|PRICE|AT|@|BUY|SELL|LONG|SHORT)"
+
         # Pattern A: Range entry (e.g., 4060 - 4065, 4060/4065, 4060 - 65)
-        m_range = re.search(r"(?:ENTRY|AT|@|PRICE)?\s*[:=\s]*([1-9]\d{1,4}(?:\.\d+)?)\s*(?:-|/|TO)\s*([1-9]\d{0,4}(?:\.\d+)?)", t, re.IGNORECASE)
+        m_range = re.search(marker + r"[ \t]*[:=(]?[ \t]*([1-9]\d{1,4}(?:\.\d+)?)\s*(?:-|/|TO)\s*([1-9]\d{0,4}(?:\.\d+)?)", t, re.IGNORECASE)
         if m_range:
             p1 = float(m_range.group(1))
             p2_str = m_range.group(2)
@@ -81,7 +85,7 @@ class AISignalInterpreter:
             entry_mid = round((entry_min + entry_max) / 2.0, 5)
         else:
             # Pattern B: Single entry level
-            m_ent = re.search(r"(?:ENTRY|NOW|PRICE|AT|@)?\s*[:=\s]*([1-9]\d{1,4}(?:\.\d+)?)", t, re.IGNORECASE)
+            m_ent = re.search(marker + r"[ \t]*[:=(]?[ \t]*([1-9]\d{1,4}(?:\.\d+)?)(?![\d.])(?!\s*%)", t, re.IGNORECASE)
             if m_ent:
                 p = float(m_ent.group(1))
                 entry_mid = entry_min = entry_max = p

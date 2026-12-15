@@ -912,6 +912,34 @@ class CTraderMCPClient:
             time.sleep(0.5)
         return False
 
+    _CURRENCIES = {"USD", "EUR", "GBP", "JPY", "AUD", "NZD", "CAD", "CHF", "NOK", "SEK", "DKK",
+                   "SGD", "HKD", "ZAR", "MXN", "TRY", "PLN", "CNH", "HUF", "CZK"}
+
+    def _quote_to_usd_rate(self, symbol: str, price: float) -> Optional[float]:
+        """
+        Multiplier that converts an amount in `symbol`'s quote currency into USD.
+        Returns 1.0 for USD-quoted instruments (gold, indices, crypto, EURUSD), 1/price when
+        USD is the base (USDJPY), else a live USD cross; None when no rate can be found.
+        """
+        sym = symbol.upper()
+        if len(sym) != 6 or sym[:3] not in self._CURRENCIES or sym[3:] not in self._CURRENCIES:
+            return 1.0
+        base, quote = sym[:3], sym[3:]
+        if quote == "USD":
+            return 1.0
+        if base == "USD":
+            return (1.0 / price) if price > 0 else None
+        for cross, invert in ((f"USD{quote}", True), (f"{quote}USD", False)):
+            try:
+                spot = self.get_spot_price(cross)
+            except Exception:
+                spot = None
+            if spot:
+                mid = (float(spot.get("bid") or 0) + float(spot.get("ask") or 0)) / 2.0
+                if mid > 0:
+                    return (1.0 / mid) if invert else mid
+        return None
+
     def get_closed_deals(self, days: int = 7) -> List[Dict[str, Any]]:
         """
         Fetches and pairs closed deals over the last `days` from cTrader MCP get_deals.
@@ -980,6 +1008,19 @@ class CTraderMCPClient:
                     gross_pnl = (exit_p - entry_p) * lots * mult
                 else:
                     gross_pnl = (entry_p - exit_p) * lots * mult
+
+                # The price-difference P&L above is in the pair's QUOTE currency (yen for AUDJPY).
+                # Reading it as dollars made a ~1,100 yen loss look like -$1,100 and tripped the
+                # daily-loss halt on Nov 16-17. Prefer the broker's own deposit-currency figure.
+                detail = exit_deal.get("closePositionDetail")
+                if isinstance(detail, dict) and detail.get("grossProfit") is not None:
+                    gross_pnl = float(detail["grossProfit"]) / (10 ** int(detail.get("moneyDigits", 2)))
+                else:
+                    rate = self._quote_to_usd_rate(sym_name, exit_p)
+                    if rate is None:
+                        print(f"[!] Skipping closed deal #{pid} ({sym_name}): no USD conversion rate for its quote currency.")
+                        continue
+                    gross_pnl *= rate
 
                 # Factor in broker commissions and swaps (provided in cents/currency sub-units)
                 total_commission = sum(float(d.get("commission") or 0) for d in p_deals) / 100.0
