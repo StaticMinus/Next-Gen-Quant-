@@ -427,10 +427,11 @@ def test_take_profit_in_pips_is_not_read_as_a_shorthand_price():
 
 # ---------------------------------------------------------------- 12. Channel shortlist
 def test_copier_follows_only_the_dec15_shortlist():
-    # The shortlist approved on Dec 15 after replaying every signal from Sep 16 to Dec 15 on broker prices.
+    # The shortlist approved on Dec 15 after replaying every signal from Sep 16 to Dec 15 on broker prices,
+    # less DailyForexSignals, which lost -0.12R per trade once its targets and stops were read as written.
     from src.integrations.telegram_multi_signal_copier import CHANNELS_CONFIG
     enabled = {c["id"] for c in CHANNELS_CONFIG if c["enabled"]}
-    assert enabled == {"DailyForexSignals", "prosignalsfxx", "ssfgold"}
+    assert enabled == {"prosignalsfxx", "ssfgold"}
 
 
 def test_numbered_checkpoint_lines_in_pips_are_converted():

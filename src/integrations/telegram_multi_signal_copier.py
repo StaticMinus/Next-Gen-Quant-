@@ -66,15 +66,16 @@ GAP_AGE_CAP_SEC = float(os.getenv("GAP_AGE_CAP_SEC", "900"))
 
 CHANNELS_CONFIG = [
     # === FOLLOWED CHANNELS ===
-    # Dec 15, 2026: each channel's signals from Sep 16 to Dec 15 were replayed on the broker's prices, and the
-    # copier now follows only the shortlist approved that day. Per complete trade: prosignalsfxx +0.09R (18),
-    # ssfgold +0.02R (74), DailyForexSignals -0.12R (60, once its pip targets and stops were read as written). None is proven.
+    # Dec 15, 2026: each channel's signals from Sep 16 to Dec 15 were replayed on the broker's prices. The copier
+    # follows only the two that made money per complete trade: prosignalsfxx +0.09R (18) and ssfgold +0.02R (74).
+    # Neither edge is proven.
     {"id": "ssfgold", "name": "SureShotFX Gold", "enabled": True, "assets": ["XAUUSD", "ALL"], "tier": 1, "yield_pct": 25.0, "peak_session": "London Pre-Market"},
     # Off Dec 15, 2026 (90-day replay on broker prices): deletes half its posts; 30% of signals carry a stop loss.
     {"id": "XAUUSD_GOLD_TRADING_FOREX", "name": "Forex Gold Trading", "enabled": False, "assets": ["XAUUSD", "ALL"], "tier": 1, "yield_pct": 80.0, "peak_session": "London Open"},
     # Off Dec 15, 2026 (90-day replay on broker prices): -0.08R per trade over 108 complete signals.
     {"id": "anabelsignals", "name": "Anabel Signals", "enabled": False, "assets": ["ALL"], "tier": 1, "yield_pct": 63.2, "peak_session": "New York/London"},
-    {"id": "DailyForexSignals", "name": "Daily Forex Signals", "enabled": True, "assets": ["XAUUSD", "ALL"], "tier": 1, "yield_pct": 35.7, "peak_session": "London Open"},
+    # Off Dec 16, 2026 (90-day replay on broker prices): -0.12R per trade over 60 complete signals.
+    {"id": "DailyForexSignals", "name": "Daily Forex Signals", "enabled": False, "assets": ["XAUUSD", "ALL"], "tier": 1, "yield_pct": 35.7, "peak_session": "London Open"},
     # Disabled Dec 15, 2026: posts crypto "invest $200, get $2,800 in 24h" schemes with fake testimonials.
     {"id": "US30_Forex_Signals", "name": "US30 Index & Gold Signals", "enabled": False, "assets": ["US30", "NAS100", "XAUUSD", "ALL"], "tier": 3, "yield_pct": 0.0, "peak_session": "Scam - disabled"},
     # Off Dec 15, 2026 (90-day replay on broker prices): never gives a stop loss; price has moved 0.73R before the post.
